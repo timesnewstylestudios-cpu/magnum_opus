@@ -37,7 +37,7 @@ cd magnum_opus-main
 uv add -r requirements.txt
 python -m magnum_opus
 uv python pin 3.14
-uv add panda3d==1.10.16
+uv add panda3d
 ```
 
 Useful flags:
