@@ -30,6 +30,12 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m magnum_opus
 ```
+Instead you can also use uv 
+```bash
+pip install uv
+uv add -r requirements.txt
+python -m magnum_opus
+```
 
 Useful flags:
 
