@@ -8,8 +8,8 @@ license = {text = "CC0-1.0"}
 dependencies = ["ursina", "pillow"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
-accel = ["cython>=3"]
+dev = ["pytest"]
+accel = ["cython"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
