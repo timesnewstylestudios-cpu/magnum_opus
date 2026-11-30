@@ -25,7 +25,7 @@ Python 3.10 or newer. Windows, Linux, and macOS. A desktop OpenGL window is
 required to play; the tests are headless.
 
 ```bash
-python -m venv .venv
+python -m venv .venv               # make sure to use python3.14 or use uv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m magnum_opus
@@ -36,6 +36,8 @@ pip install uv
 cd magnum_opus-main
 uv add -r requirements.txt
 python -m magnum_opus
+uv python pin 3.14
+uv add panda3d==1.10.16
 ```
 
 Useful flags:
