@@ -1,0 +1,4 @@
+# Runtime dependencies for the desktop client.
+# Headless unit tests need only pytest (see requirements-dev.txt).
+ursina==8.3.0
+pillow>=10

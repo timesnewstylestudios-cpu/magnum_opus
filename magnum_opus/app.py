@@ -1,0 +1,866 @@
+"""Desktop client. Ursina is imported here, and only when the game starts.
+
+Headless tests never import this module's Ursina symbols: ``main`` loads the
+engine after parsing arguments, and after the offscreen/audio config is set.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+from magnum_opus.adder import find_stamp_origin, set_inputs, stamp_world
+from magnum_opus.astronomy import clock_hms, day_of_year, sun_direction
+from magnum_opus.config import (
+    DEFAULT_SAVE_NAME,
+    DEFAULT_SEED,
+    DEFAULT_TIME_SCALE,
+    EYE_HEIGHT,
+    FLY_SPEED,
+    GRAVITY,
+    SAVE_DIR_NAME,
+    SIM_TICK_HZ,
+    WALK_SPEED,
+)
+from magnum_opus.coords import DIR_NAMES
+from magnum_opus.flight import Flyer
+from magnum_opus.geom import add, dot, length, mul, normalize, sub
+from magnum_opus.input_map import GAMEPAD_BUTTONS, apply_deadzone, trigger_down
+from magnum_opus.inventory import Inventory
+from magnum_opus.materials import AIR, PALETTE_PAGES, SWITCH, get_material
+from magnum_opus.savefile import SaveError, dumps, loads
+from magnum_opus.textures import TILES_X, TILES_Y, build_atlas, encode_png
+from magnum_opus.world import World, world_from_state
+
+
+def _parse(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="magnum_opus", description="Magnum Opus, a science voxel game")
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--flat", action="store_true", help="wrapping flat world instead of the globe")
+    parser.add_argument("--time-scale", type=float, default=DEFAULT_TIME_SCALE, help="1 is a real Earth day")
+    parser.add_argument("--save", type=str, default="", help="load this .mop file on startup")
+    parser.add_argument("--screenshot-dir", type=str, default="", help="render a few views and exit")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse(argv)
+    from panda3d.core import loadPrcFileData
+
+    loadPrcFileData("", "audio-library-name null")
+    loadPrcFileData("", "notify-level-audio error")
+    if args.screenshot_dir:
+        loadPrcFileData("", "win-size 1280 720")
+        loadPrcFileData("", "window-type offscreen")
+        loadPrcFileData("", "framebuffer-hardware false")
+
+    from ursina import Entity, Mesh, Text, Ursina, Vec3, application, camera, color, destroy, held_keys, mouse, window
+    from ursina.shader import Shader
+
+    app = Ursina(
+        title="Magnum Opus",
+        fullscreen=False,
+        borderless=False,
+        size=(1280, 720),
+        vsync=False,
+        development_mode=False,
+        show_ursina_splash=False,
+        window_type="offscreen" if args.screenshot_dir else "onscreen",
+    )
+    window.exit_button.visible = False
+    window.fps_counter.enabled = not args.screenshot_dir
+    camera.fov = 80
+    camera.clip_plane_near = 0.08
+    camera.clip_plane_far = 500
+
+    game = Client(args, Shader, Mesh, Entity, Text, Vec3, color, destroy, held_keys, mouse, window, camera, application)
+    game.bootstrap()
+    app.run()
+    return 0
+
+
+class Client:
+    """The playable client. Constructed after Ursina exists."""
+
+    def __init__(self, args, Shader, Mesh, Entity, Text, Vec3, color, destroy, held_keys, mouse, window, camera, application) -> None:
+        self.args = args
+        self.Shader = Shader
+        self.Mesh = Mesh
+        self.Entity = Entity
+        self.Text = Text
+        self.Vec3 = Vec3
+        self.color = color
+        self.destroy = destroy
+        self.held_keys = held_keys
+        self.mouse = mouse
+        self.window = window
+        self.camera = camera
+        self.application = application
+        self.world: World | None = None
+        self.flyer: Flyer | None = None
+        self.inventory = Inventory(creative=True)
+        self.page = 0
+        self.slot = 0
+        self.roll = 0
+        self.cooldown = 0.0
+        self.help_on = True
+        self.encyclopedia = False
+        self.enc_page = 0
+        self.message = ""
+        self.message_t = 0.0
+        self.sim_acc = 0.0
+        self.lamp_cache: dict = {}
+        self.chunks: dict = {}
+        self.atlas = None
+        self.tile_of: dict = {}
+        self.lamp_tile = 0
+        self.shader = None
+        self.hud_slots: list = []
+        self.hud_labels: list = []
+        self.hud_text = None
+        self.crosshair = None
+        self.frame = 0
+        self.pad_prev: set[str] = set()
+        self.trigger_prev = {"place": False, "break": False}
+        self.driver = None
+
+    def bootstrap(self) -> None:
+        self._load_world()
+        self._build_texture()
+        self._build_shader()
+        self._mesh_all()
+        self._build_hud()
+        eye, heading = self.world.spawn_pose()
+        self.flyer = Flyer(eye, heading, pitch=-0.15, flying=True)
+        if not self.args.screenshot_dir:
+            self.mouse.locked = True
+        self.driver = self.Entity(ignore_paused=True)
+        self.driver.update = self._update
+        self.driver.input = self._input
+        self._say("Creative mode. H toggles help.")
+
+    def _load_world(self) -> None:
+        if self.args.save:
+            state = loads(Path(self.args.save).read_bytes())
+            self.world, player = world_from_state(state)
+            # Player is applied after the flyer exists; stash it.
+            self._pending_player = player
+        else:
+            mode = "flat" if self.args.flat else "globe"
+            self.world = World(seed=self.args.seed, mode=mode)
+            self.world.time_scale = self.args.time_scale
+            self._pending_player = None
+        assert self.world is not None
+
+    def _build_texture(self) -> None:
+        from panda3d.core import Filename, PNMImage, Texture
+
+        width, height, rgba, self.tile_of, self.lamp_tile = build_atlas()
+        folder = Path(".cache")
+        folder.mkdir(exist_ok=True)
+        path = folder / "atlas.png"
+        path.write_bytes(encode_png(width, height, rgba))
+        image = PNMImage()
+        if not image.read(Filename.fromOsSpecific(str(path.resolve()))):
+            raise RuntimeError(f"could not read atlas {path}")
+        tex = Texture("magnum_atlas")
+        tex.load(image)
+        tex.setMagfilter(Texture.FT_nearest)
+        tex.setMinfilter(Texture.FT_nearest)
+        tex.setWrapU(Texture.WM_clamp)
+        tex.setWrapV(Texture.WM_clamp)
+        self.atlas = tex
+
+    def _build_shader(self) -> None:
+        self.shader = self.Shader(
+            name="magnum_planet",
+            language=self.Shader.GLSL,
+            vertex="""
+#version 140
+uniform mat4 p3d_ModelViewProjectionMatrix;
+in vec4 p3d_Vertex;
+in vec3 p3d_Normal;
+in vec2 p3d_MultiTexCoord0;
+in vec4 p3d_Color;
+out vec2 uvs;
+out vec3 nrm;
+out vec4 vertex_color;
+void main() {
+    gl_Position = p3d_ModelViewProjectionMatrix * p3d_Vertex;
+    uvs = p3d_MultiTexCoord0;
+    nrm = p3d_Normal;
+    vertex_color = p3d_Color;
+}
+""",
+            fragment="""
+#version 140
+uniform sampler2D p3d_Texture0;
+uniform vec3 sun_dir;
+uniform vec3 sun_color;
+uniform vec3 ambient;
+in vec2 uvs;
+in vec3 nrm;
+in vec4 vertex_color;
+out vec4 fragColor;
+void main() {
+    vec3 n = nrm;
+    float len_n = length(n);
+    if (len_n < 1e-4) {
+        n = vec3(0.0, 1.0, 0.0);
+    } else {
+        n = n / len_n;
+    }
+    vec3 sun = normalize(sun_dir);
+    float front = max(dot(n, sun), 0.0);
+    float back = max(dot(-n, sun), 0.0);
+    float ndl = max(front, back * 0.45);
+    vec3 tint = min(vertex_color.rgb, vec3(1.0));
+    vec3 emission = max(vertex_color.rgb - vec3(1.0), vec3(0.0));
+    vec3 albedo = texture(p3d_Texture0, uvs).rgb * tint;
+    vec3 lit = albedo * (ambient + sun_color * ndl) + emission;
+    fragColor = vec4(lit, 1.0);
+}
+""",
+        )
+
+    def _mesh_all(self) -> None:
+        assert self.world is not None
+        for key in self.world.iter_chunk_keys():
+            self._remesh(key)
+        self.world.dirty_chunks.clear()
+
+    def _remesh(self, key: tuple) -> None:
+        from magnum_opus.mesher import mesh_chunk
+
+        assert self.world is not None
+        vertices, normals, uvs, colors, indices = mesh_chunk(
+            self.world, key, self.tile_of, TILES_X, TILES_Y, self.lamp_tile
+        )
+        old = self.chunks.pop(key, None)
+        if old is not None:
+            self.destroy(old)
+        if not indices:
+            return
+        model = self.Mesh(
+            vertices=vertices,
+            normals=normals,
+            uvs=uvs,
+            colors=colors,
+            triangles=indices,
+        )
+        entity = self.Entity(model=model, shader=self.shader, double_sided=True)
+        entity.setTexture(self.atlas)
+        self.chunks[key] = entity
+        self._push_light(entity)
+
+    def _push_light(self, entity=None) -> None:
+        assert self.world is not None
+        sun = sun_direction(self.world.time_s)
+        targets = self.chunks.values() if entity is None else (entity,)
+        for ent in targets:
+            ent.set_shader_input("sun_dir", self.Vec3(*sun))
+            ent.set_shader_input("sun_color", self.Vec3(1.05, 0.98, 0.88))
+            ent.set_shader_input("ambient", self.Vec3(0.16, 0.17, 0.20))
+
+    def _build_hud(self) -> None:
+        # A quad on camera.ui is enormous because the UI root is scaled.
+        # A one-character plus stays a few pixels wide.
+        if not self.args.screenshot_dir:
+            self.crosshair = self.Text(
+                parent=self.camera.ui,
+                text="+",
+                origin=(0, 0),
+                position=(0, 0),
+                scale=1,
+                color=self.color.rgba(255, 255, 255, 220),
+            )
+        self.hud_text = self.Text(
+            parent=self.camera.ui,
+            text="",
+            position=(-0.86, 0.47),
+            scale=0.72,
+            origin=(-0.5, 0.5),
+            color=self.color.rgba(240, 244, 248, 255),
+        )
+        self.hud_slots = []
+        self.hud_labels = []
+        i = 0
+        while i < 9:
+            slot = self.Entity(
+                parent=self.camera.ui,
+                model="quad",
+                color=self.color.rgba(20, 24, 28, 180),
+                scale=(0.055, 0.075),
+                position=(-0.36 + i * 0.09, -0.42),
+            )
+            label = self.Text(
+                parent=slot,
+                text=str(i + 1),
+                origin=(0, 0),
+                scale=(8, 6),
+                color=self.color.white,
+            )
+            self.hud_slots.append(slot)
+            self.hud_labels.append(label)
+            i += 1
+
+    # --- frame -----------------------------------------------------------
+
+    def _update(self) -> None:
+        self.frame += 1
+        if self._pending_player and self.flyer is not None:
+            self._apply_player(self._pending_player)
+            self._pending_player = None
+        if self.args.screenshot_dir:
+            self._screenshot_frame()
+            return
+        self._play_frame()
+
+    def _play_frame(self) -> None:
+        from ursina import time as utime
+
+        dt = utime.dt if utime.dt else 1.0 / 60.0
+        if dt > 0.05:
+            dt = 0.05
+        assert self.world is not None and self.flyer is not None
+        self.world.time_s += dt * self.world.time_scale
+        self._look(dt)
+        self._move(dt)
+        self._aim_camera()
+        self._sim(dt)
+        self._flush_meshes()
+        self._sky()
+        self._push_light()
+        self._hud()
+        if self.cooldown > 0:
+            self.cooldown -= dt
+        if self.message_t > 0:
+            self.message_t -= dt
+        self._mouse_actions()
+
+    def _look(self, dt: float) -> None:
+        assert self.flyer is not None and self.world is not None
+        if self.encyclopedia:
+            return
+        up = self.world.up_at(self.flyer.pos)
+        mx, my = apply_deadzone(self.mouse.velocity[0], self.mouse.velocity[1], deadzone=0.0)
+        pad = self._gamepad()
+        if pad is not None:
+            mx += pad["yaw"] * 1.6 * dt * 60.0
+            my += pad["pitch"] * 1.6 * dt * 60.0
+        # Ursina reports mouse velocity in a window fraction. Scale to radians.
+        yaw = -mx * math.radians(70)
+        pitch = my * math.radians(70)
+        self.flyer.look(yaw, pitch, up)
+
+    def _move(self, dt: float) -> None:
+        assert self.flyer is not None and self.world is not None
+        keys = self.held_keys
+        strafe = (1.0 if keys["d"] else 0.0) - (1.0 if keys["a"] else 0.0)
+        forward = (1.0 if keys["w"] else 0.0) - (1.0 if keys["s"] else 0.0)
+        vertical = (1.0 if keys["space"] else 0.0) - (1.0 if keys["shift"] or keys["control"] else 0.0)
+        pad = self._gamepad()
+        if pad is not None:
+            strafe += pad["strafe"]
+            forward += pad["forward"]
+            if "radial_out" in pad["held"]:
+                vertical += 1.0
+            if "radial_in" in pad["held"]:
+                vertical -= 1.0
+        up = None if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        if self.flyer.flying:
+            self.flyer.integrate_fly(strafe, vertical, forward, dt, FLY_SPEED, self.world.inner_radius + 1.2, up)
+        else:
+            delta = self.flyer.integrate_walk(strafe, forward, dt, WALK_SPEED, GRAVITY, up)
+            target = add(self.flyer.pos, delta)
+            ground = self.world.support_radius(target, EYE_HEIGHT)
+            if self.world.mode == "globe":
+                radius = length(target)
+                if ground is not None and radius <= ground:
+                    self.flyer.vertical_speed = 0.0
+                    target = mul(normalize(target), ground)
+                self.flyer.relocate(target)
+            else:
+                if ground is not None and target[1] <= ground:
+                    self.flyer.vertical_speed = 0.0
+                    target = (target[0], ground, target[2])
+                self.flyer.relocate_flat(target)
+
+    def _aim_camera(self) -> None:
+        assert self.flyer is not None and self.world is not None
+        from panda3d.core import NodePath
+
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        forward = self.flyer.forward(up)
+        eye = self.flyer.pos
+        self.camera.position = self.Vec3(*eye)
+        target = self.Vec3(*(eye[i] + forward[i] for i in range(3)))
+        NodePath.look_at(self.camera, target, self.Vec3(*up))
+
+    def _sim(self, dt: float) -> None:
+        assert self.world is not None
+        self.sim_acc += dt
+        step = 1.0 / SIM_TICK_HZ
+        while self.sim_acc >= step:
+            self.sim_acc -= step
+            self.world.circuit.tick()
+        for pos, comp in self.world.circuit.components.items():
+            if comp.kind != "lamp":
+                continue
+            lit = self.world.circuit.lamp_on(pos)
+            if self.lamp_cache.get(pos) != lit:
+                self.lamp_cache[pos] = lit
+                self.world.dirty_chunks.add(self.world.chunk_key(pos))
+
+    def _flush_meshes(self) -> None:
+        assert self.world is not None
+        dirty = list(self.world.dirty_chunks)
+        self.world.dirty_chunks.clear()
+        for key in dirty:
+            self._remesh(key)
+
+    def _sky(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        elev = dot(sun_direction(self.world.time_s), up)
+        # elev 1 = sun overhead, 0 = horizon, negative = night
+        day = max(0.0, min(1.0, elev * 1.4 + 0.15))
+        r = int(12 + 140 * day)
+        g = int(18 + 170 * day)
+        b = int(36 + 190 * day)
+        self.window.color = self.color.rgb(r, g, b)
+        try:
+            from panda3d.core import Vec4
+
+            clear = Vec4(r / 255.0, g / 255.0, b / 255.0, 1.0)
+            self.application.base.setBackgroundColor(clear)
+            if self.application.base.win is not None:
+                self.application.base.win.setClearColor(clear)
+        except Exception:
+            pass
+
+    def _selected(self) -> int:
+        page = PALETTE_PAGES[self.page % len(PALETTE_PAGES)]
+        return page[self.slot % len(page)]
+
+    def _hud(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        mat = get_material(self._selected())
+        hours, minutes, _seconds = clock_hms(self.world.time_s)
+        facing = DIR_NAMES[self._facing_preview()]
+        lines = [
+            f"Magnum Opus  creative  {self.world.mode}  seed {self.world.seed}",
+            f"day {day_of_year(self.world.time_s)}  {hours:02d}:{minutes:02d}  time x{self.world.time_scale:g}",
+            f"holding {mat.name}   facing {facing}   roll {self.roll}",
+        ]
+        if self.help_on:
+            lines.append("WASD fly  mouse look  LMB break  RMB place/toggle  1-9 bar  wheel  Tab page")
+            lines.append("R roll  F walk/fly  E notes  F5 save  F9 load  F8 stamp 4-bit adder  -/= time")
+        if self.message_t > 0 and self.message:
+            lines.append(self.message)
+        if self.encyclopedia:
+            lines.append("")
+            lines.append(mat.name + "  " + mat.formula)
+            lines.append(
+                f"density {mat.density_kg_m3:g} kg/m3   resistivity {mat.resistivity_ohm_m:.3g} ohm·m   "
+                f"melt {mat.melting_point_k if mat.melting_point_k else 'n/a'} K"
+            )
+            lines.append(mat.blurb)
+        self.hud_text.text = "\n".join(lines)
+        page = PALETTE_PAGES[self.page % len(PALETTE_PAGES)]
+        i = 0
+        while i < 9:
+            if i < len(page):
+                name = get_material(page[i]).name
+                self.hud_labels[i].text = f"{i + 1}\n{name[:8]}"
+                if i == self.slot % len(page):
+                    self.hud_slots[i].color = self.color.rgba(240, 200, 80, 230)
+                else:
+                    self.hud_slots[i].color = self.color.rgba(20, 24, 28, 190)
+            else:
+                self.hud_labels[i].text = ""
+                self.hud_slots[i].color = self.color.rgba(0, 0, 0, 0)
+            i += 1
+
+    def _facing_preview(self) -> int:
+        assert self.flyer is not None and self.world is not None
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        forward = self.flyer.forward(up)
+        cell = self.world.world_to_cell(self.flyer.pos)
+        if cell is None:
+            return 0
+        return self.world.best_facing(cell, forward)
+
+    def _mouse_actions(self) -> None:
+        if self.cooldown > 0:
+            return
+        place = bool(self.held_keys["right mouse"])
+        destroy = bool(self.held_keys["left mouse"])
+        pad = self._gamepad()
+        if pad is not None:
+            if trigger_down(pad["break_axis"]) and not self.trigger_prev["break"]:
+                destroy = True
+            if trigger_down(pad["place_axis"]) and not self.trigger_prev["place"]:
+                place = True
+            self.trigger_prev["break"] = trigger_down(pad["break_axis"])
+            self.trigger_prev["place"] = trigger_down(pad["place_axis"])
+        if destroy:
+            self._break()
+            self.cooldown = 0.12
+        elif place:
+            self._place()
+            self.cooldown = 0.12
+
+    def _ray(self):
+        assert self.flyer is not None and self.world is not None
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        forward = self.flyer.forward(up)
+        return self.world.raycast(self.flyer.pos, forward, max_dist=6.0, step_m=0.05)
+
+    def _break(self) -> None:
+        assert self.world is not None
+        hit = self._ray()
+        if hit is None:
+            return
+        cell, _prev = hit
+        mat = self.world.get(cell)
+        if mat == AIR:
+            return
+        self.inventory.give(mat, 1)
+        self.world.set_block(cell, AIR)
+        self.lamp_cache.pop(cell, None)
+
+    def _place(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        hit = self._ray()
+        if hit is None:
+            return
+        cell, prev = hit
+        if self.world.get(cell) == SWITCH:
+            self.world.toggle_switch_at(cell)
+            self._say("Switch " + ("on" if (self.world.aux.get(cell, 0) >> 3) & 1 else "off"))
+            return
+        if prev is None:
+            return
+        prev_mat = self.world.get(prev)
+        if prev_mat != AIR and not get_material(prev_mat).replaceable:
+            return
+        mat = self._selected()
+        if not self.inventory.can_place(mat):
+            self._say("Empty hands. Survival has no stock yet.")
+            return
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        forward = self.flyer.forward(up)
+        facing = self.world.best_facing(prev, forward)
+        kind = get_material(mat).circuit
+        if kind == "wire":
+            if facing in (0, 1):
+                facing = 0
+            elif facing in (2, 3):
+                facing = 2
+            else:
+                facing = 4
+        self.inventory.consume(mat)
+        self.world.set_block(prev, mat, facing=facing, roll=self.roll, state=0)
+
+    def _input(self, key: str) -> None:
+        if key in [str(i) for i in range(1, 10)]:
+            self.slot = int(key) - 1
+            return
+        if key == "scroll up":
+            self.slot = (self.slot - 1) % 9
+        elif key == "scroll down":
+            self.slot = (self.slot + 1) % 9
+        elif key == "tab":
+            self.page = (self.page + 1) % len(PALETTE_PAGES)
+            self.slot = 0
+        elif key == "r":
+            self.roll = 0 if self.roll else 1
+            self._say("Side input " + ("flipped" if self.roll else "default"))
+        elif key == "f":
+            assert self.flyer is not None
+            self.flyer.flying = not self.flyer.flying
+            self.flyer.vertical_speed = 0.0
+            self._say("Flying" if self.flyer.flying else "Walking the surface")
+        elif key == "e":
+            self.encyclopedia = not self.encyclopedia
+        elif key == "h":
+            self.help_on = not self.help_on
+        elif key == "escape":
+            if self.mouse.locked:
+                self.mouse.locked = False
+            else:
+                self.application.quit()
+        elif key == "left mouse down" and not self.mouse.locked and not self.args.screenshot_dir:
+            self.mouse.locked = True
+        elif key in ("f5",):
+            self._save()
+        elif key in ("f9",):
+            self._load()
+        elif key in ("f8",):
+            self._stamp()
+        elif key in ("-", "minus"):
+            self._scale_time(0.5)
+        elif key in ("=", "equals", "+"):
+            self._scale_time(2.0)
+        self._gamepad_buttons(key)
+
+    def _gamepad_buttons(self, key: str) -> None:
+        # Ursina's gamepad module, when it loads, emits 'gamepad a' style keys.
+        mapping = {
+            "gamepad a": "radial_out",
+            "gamepad b": "radial_in",
+            "gamepad x": "toggle_fly",
+            "gamepad y": "encyclopedia",
+            "gamepad left shoulder": "hotbar_prev",
+            "gamepad right shoulder": "hotbar_next",
+            "gamepad dpad up": "time_faster",
+            "gamepad dpad down": "time_slower",
+            "gamepad start": "save",
+            "gamepad back": "load",
+        }
+        action = mapping.get(key)
+        if action:
+            self._do_action(action)
+
+    def _do_action(self, action: str) -> None:
+        if action == "toggle_fly":
+            self._input("f")
+        elif action == "encyclopedia":
+            self._input("e")
+        elif action == "hotbar_prev":
+            self.slot = (self.slot - 1) % 9
+        elif action == "hotbar_next":
+            self.slot = (self.slot + 1) % 9
+        elif action == "time_faster":
+            self._scale_time(2.0)
+        elif action == "time_slower":
+            self._scale_time(0.5)
+        elif action == "save":
+            self._save()
+        elif action == "load":
+            self._load()
+        elif action == "palette_next":
+            self.page = (self.page + 1) % len(PALETTE_PAGES)
+
+    def _gamepad(self):
+        try:
+            from panda3d.core import InputDevice
+
+            devices = self.application.base.devices.getDevices(InputDevice.DeviceClass.gamepad)
+        except Exception:
+            return None
+        if not devices:
+            return None
+        pad = devices[0]
+
+        def axis(name: str) -> float:
+            try:
+                found = pad.findAxis(getattr(InputDevice.Axis, name))
+            except Exception:
+                return 0.0
+            if found is None:
+                return 0.0
+            return float(found.value)
+
+        lx, ly = apply_deadzone(axis("left_x"), axis("left_y"))
+        rx, ry = apply_deadzone(axis("right_x"), axis("right_y"))
+        held = set()
+        for button, action in GAMEPAD_BUTTONS.items():
+            try:
+                state = pad.findButton(getattr(InputDevice.Button, button))
+            except Exception:
+                continue
+            if state is not None and getattr(state, "pressed", False):
+                held.add(action)
+        edges = held - self.pad_prev
+        self.pad_prev = held
+        for action in edges:
+            self._do_action(action)
+        return {
+            "strafe": lx,
+            "forward": ly,
+            "yaw": rx,
+            "pitch": -ry,
+            "break_axis": max(0.0, axis("right_trigger")),
+            "place_axis": max(0.0, axis("left_trigger")),
+            "held": held,
+        }
+
+    def _scale_time(self, factor: float) -> None:
+        assert self.world is not None
+        self.world.time_scale = max(1.0, min(self.world.time_scale * factor, 3600.0))
+        if factor < 1 and self.world.time_scale < 1.05:
+            self.world.time_scale = 1.0
+        self._say(f"Time scale x{self.world.time_scale:g} (x1 is a real Earth day)")
+
+    def _save(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        folder = Path(SAVE_DIR_NAME)
+        folder.mkdir(exist_ok=True)
+        path = folder / DEFAULT_SAVE_NAME
+        player = {
+            "pos": list(self.flyer.pos),
+            "heading": list(self.flyer.heading),
+            "pitch": self.flyer.pitch,
+            "flying": self.flyer.flying,
+            "slot": self.slot,
+            "page": self.page,
+            "roll": self.roll,
+        }
+        path.write_bytes(dumps(self.world.to_state(player)))
+        self._say(f"Saved {path}")
+
+    def _load(self) -> None:
+        path = Path(SAVE_DIR_NAME) / DEFAULT_SAVE_NAME
+        if self.args.save:
+            path = Path(self.args.save)
+        if not path.exists():
+            self._say("No save file yet")
+            return
+        try:
+            state = loads(path.read_bytes())
+        except SaveError as exc:
+            self._say(str(exc))
+            return
+        # Rebuild the world from the file, then remesh.
+        self.world, player = world_from_state(state)
+        for ent in list(self.chunks.values()):
+            self.destroy(ent)
+        self.chunks.clear()
+        self.lamp_cache.clear()
+        self._mesh_all()
+        self._apply_player(player)
+        self._say(f"Loaded {path}")
+
+    def _apply_player(self, player: dict) -> None:
+        if not player or self.flyer is None:
+            return
+        if "pos" in player:
+            pos = tuple(player["pos"])
+            heading = tuple(player.get("heading", self.flyer.heading))
+            self.flyer.pos = pos  # type: ignore[assignment]
+            self.flyer.heading = normalize(heading)
+            self.flyer.pitch = float(player.get("pitch", self.flyer.pitch))
+            self.flyer.flying = bool(player.get("flying", True))
+        self.slot = int(player.get("slot", self.slot))
+        self.page = int(player.get("page", self.page))
+        self.roll = int(player.get("roll", self.roll))
+
+    def _stamp(self) -> None:
+        assert self.world is not None
+        try:
+            origin = find_stamp_origin(self.world, bits=4)
+        except RuntimeError as exc:
+            self._say(str(exc))
+            return
+        names = stamp_world(self.world, origin, bits=4)
+        # 7+7 = 14 (binary 1110): three sum lamps on, carry lamp off.
+        set_inputs(self.world.circuit, names, 4, a=7, b=7, cin=0)
+        for pos in names.values():
+            self.world.dirty_chunks.add(self.world.chunk_key(pos))
+            if self.world.get(pos) == get_material_id_lamp():
+                self.lamp_cache[pos] = self.world.circuit.lamp_on(pos)
+        self._say("Stamped a 4-bit adder. Inputs A=7, B=7. Sum lamps should read 14.")
+
+    def _say(self, text: str) -> None:
+        self.message = text
+        self.message_t = 4.0
+
+    # --- screenshots -----------------------------------------------------
+
+    def _screenshot_frame(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        folder = Path(self.args.screenshot_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        # Give the first frames time to upload meshes.
+        if self.frame == 3:
+            self._pose_wide()
+        elif self.frame == 5:
+            self._grab(folder / "globe.png")
+        elif self.frame == 6:
+            self._pose_surface()
+        elif self.frame == 8:
+            self._grab(folder / "surface.png")
+        elif self.frame == 9:
+            self._stamp()
+            self._flush_meshes()
+            self._pose_adder()
+        elif self.frame == 12:
+            self._grab(folder / "adder.png")
+            print(f"wrote screenshots in {folder}")
+            self.application.quit()
+        self._aim_camera()
+        self._sky()
+        self._push_light()
+
+    def _pose_wide(self) -> None:
+        assert self.flyer is not None
+        from magnum_opus.geom import reject
+
+        direction = normalize((1.1, 0.45, 0.9))
+        self.flyer.pos = mul(direction, 40.0)
+        # Pitch near -90° looks from this perch straight back at the centre.
+        self.flyer.heading = normalize(reject((1.0, 0.0, 0.0), direction))
+        self.flyer.pitch = -1.45
+        self.flyer.flying = True
+
+    def _pose_surface(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        eye, heading = self.world.spawn_pose()
+        self.flyer.pos = eye
+        self.flyer.heading = heading
+        # Look down the slope so the curve of the ground fills the frame.
+        self.flyer.pitch = -0.72
+
+    def _pose_adder(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        # Stand just outside a lit lamp if one exists, else the first placed lamp.
+        target = None
+        for pos, comp in self.world.circuit.components.items():
+            if comp.kind == "lamp" and self.world.circuit.lamp_on(pos):
+                target = pos
+                break
+        if target is None:
+            for pos, comp in self.world.circuit.components.items():
+                if comp.kind == "lamp":
+                    target = pos
+                    break
+        if target is None:
+            return
+        center = self.world.cell_center(target)
+        outward = self.world.up_at(center) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        # Step back along +U a few metres and outward, looking at the lamp.
+        tangent = self.world.direction_vector(target, 0)
+        eye = add(add(center, mul(outward, 6.5)), mul(tangent, -11.0))
+        self.flyer.pos = eye
+        self.flyer.heading = normalize(sub(center, eye))
+        self.flyer.pitch = 0.0
+        # Pull pitch so the look direction matches the vector to the lamp.
+        up = self.world.up_at(eye) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        to_lamp = normalize(sub(center, eye))
+        self.flyer.level_heading(up)
+        horiz = normalize(self.flyer.level_heading(up))
+        # Replace heading with the horizontal part of the view ray.
+        flat = normalize((to_lamp[0] - up[0] * dot(to_lamp, up), to_lamp[1] - up[1] * dot(to_lamp, up), to_lamp[2] - up[2] * dot(to_lamp, up)))
+        self.flyer.heading = flat
+        self.flyer.pitch = math.asin(max(-1.0, min(1.0, dot(to_lamp, up))))
+
+    def _grab(self, path: Path) -> None:
+        from panda3d.core import Filename
+
+        self.application.base.graphicsEngine.renderFrame()
+        self.application.base.win.saveScreenshot(Filename.fromOsSpecific(str(path.resolve())))
+        print("screenshot", path)
+
+
+def get_material_id_lamp() -> int:
+    from magnum_opus.materials import LAMP
+
+    return LAMP
+
+
+if __name__ == "__main__":
+    sys.exit(main())
