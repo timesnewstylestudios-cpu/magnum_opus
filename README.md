@@ -33,6 +33,7 @@ python -m magnum_opus
 Instead you can also use uv 
 ```bash
 pip install uv
+cd magnum_opus-main
 uv add -r requirements.txt
 python -m magnum_opus
 ```
