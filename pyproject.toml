@@ -3,7 +3,7 @@ name = "magnum-opus"
 version = "0.1.0"
 description = "Magnum Opus: a science voxel game about reverse engineering the universe"
 readme = "README.md"
-requires-python = ">=3.15.2"
+requires-python = ">=3.14"
 license = {text = "CC0-1.0"}
 dependencies = ["ursina", "pillow"]
 
