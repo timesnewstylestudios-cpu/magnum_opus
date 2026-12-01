@@ -7,6 +7,7 @@ Python so Cython 3 can compile the same files:
 - `magnum_opus/terrain.py`
 - `magnum_opus/mesher.py`
 - `magnum_opus/circuits.py`
+- `magnum_opus/analog.py`
 
 Each of those modules starts with `# cython: language_level=3`, which CPython
 ignores.

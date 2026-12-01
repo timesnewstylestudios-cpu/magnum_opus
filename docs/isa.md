@@ -58,7 +58,21 @@ That leaves 12 in A and on output port 1.
 
 ## How this meets the gates
 
-The 4-bit adder is the combinational piece of an ALU. A clock block is the
-tick. MOM-8's ADD/AND/OR/XOR are the operations those gates implement, widened
-and registered. Wiring a full CPU out of voxels is later work: the emulator is
-the specification those blocks will have to match.
+The emulator is what the terminal runs today. The low 4 bits of `ADD`, and the
+carry out of that nibble, match the gate-level ripple adder for every pair of
+nibbles (tested). A gate-level CPU is the same machine with the rest of the
+datapath made of blocks:
+
+1. The ALU's low nibble is the adder already in the world. A second copy, fed
+   by the nibble carry, covers the high 4 bits.
+2. AND, OR, and XOR gates already exist as blocks; the ALU muxes them the way
+   the opcode says.
+3. A register is a row of latches on the clock block. The clock block toggles;
+   the latch circuit is the missing sequential piece.
+4. Memory is those latches, addressed by the low 8 bits, or the emulator's
+   array until the latches exist.
+5. The terminal's six faces are the IN and OUT ports. They already move bytes
+   between the emulator and switches and lamps.
+
+Until that datapath is placed, the terminal's CPU is the emulator and the
+adder is the checked slice of it.

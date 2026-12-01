@@ -15,15 +15,38 @@ import json
 import zlib
 
 MAGIC = b"MOP1"
+CURRENT_FORMAT = 2
 
 
 class SaveError(ValueError):
     """The bytes are not a readable Magnum Opus save."""
 
 
+def migrate(state: dict) -> dict:
+    """Bring a format-1 save up to format 2 without dropping edits.
+
+    Format 1 is the first milestone: same JSON shape, smaller default planet.
+    Format 2 adds device payloads (terminal source, resistor ohms) and records
+    the streaming radii. Old coordinates stay valid because a format-1 file
+    still names its own face size and inner radius.
+    """
+    if not isinstance(state, dict):
+        raise SaveError("save payload is not an object")
+    version = state.get("format")
+    if version == 1:
+        state = dict(state)
+        state["format"] = 2
+        state["migrated_from"] = 1
+        state.setdefault("devices", [])
+        state.setdefault("view_radius", None)
+    if state.get("format") != 2:
+        raise SaveError(f"unsupported save format {state.get('format')}")
+    state.setdefault("devices", [])
+    return state
+
+
 def dumps(state: dict) -> bytes:
-    if state.get("format") != 1:
-        raise SaveError("state format must be 1")
+    state = migrate(dict(state))
     payload = json.dumps(state, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return MAGIC + zlib.compress(payload, 9)
 
@@ -41,6 +64,9 @@ def loads(data: bytes) -> dict:
         state = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SaveError("save payload is not UTF-8 JSON") from exc
-    if not isinstance(state, dict) or state.get("format") != 1:
-        raise SaveError(f"unsupported save format {state.get('format') if isinstance(state, dict) else '?'}")
-    return state
+    try:
+        return migrate(state)
+    except SaveError:
+        raise
+    except Exception as exc:
+        raise SaveError("save could not be migrated") from exc

@@ -131,6 +131,8 @@ class CircuitSim:
         self._dirty = False
         self._settled = False
         self._pending: list[tuple] = []
+        # Optional (pos) -> 0/1/None. Analog nodes feed gate inputs through this.
+        self.external_level = None
 
     # --- editing ---------------------------------------------------------
 
@@ -278,6 +280,10 @@ class CircuitSim:
         if nxt is None:
             return ("const", 0)
         comp = self.components.get(nxt)
+        if self.external_level is not None:
+            ext = self.external_level(nxt)
+            if ext is not None and (comp is None or comp.kind in CONDUCTORS or comp.kind == "lamp"):
+                return ("const", 1 if ext else 0)
         if comp is None:
             return ("const", 0)
         if comp.kind in CONDUCTORS:
@@ -362,7 +368,7 @@ class CircuitSim:
     def signal_level(self, sig: tuple) -> int:
         kind, ident = sig
         if kind == "const":
-            return 0
+            return 1 if ident else 0
         if kind == "source":
             return self._source_level(ident)
         if kind == "gate":

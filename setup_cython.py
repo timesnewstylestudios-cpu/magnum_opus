@@ -25,6 +25,7 @@ setup(
             "magnum_opus/terrain.py",
             "magnum_opus/mesher.py",
             "magnum_opus/circuits.py",
+            "magnum_opus/analog.py",
         ],
         compiler_directives={
             "language_level": "3",

@@ -8,12 +8,23 @@ is small enough to walk. A true 6371 km Earth is not a voxel grid we can mesh.
 from __future__ import annotations
 
 # Cube-sphere: each face is FACE_SIZE x FACE_SIZE columns.
-# 32 is a power of two so cube-face parameters stay exact in float32/float64.
-FACE_SIZE = 32
+# 128 keeps the cube-face parameters dyadic (exact in binary floating point).
+# Sea-level radius is about INNER_RADIUS + (SEA_LEVEL + 1) metres = 64 m,
+# so a block at the face centre is 1 m and the circumference is about 400 m.
+FACE_SIZE = 128
 SHELL_DEPTH = 16
-INNER_RADIUS = 8.0
+INNER_RADIUS = 55.0
 BLOCK_SIZE = 1.0
 CHUNK_SIZE = 8
+
+# Streaming. Only chunks near the player are meshed.
+VIEW_RADIUS = 56.0
+UNLOAD_RADIUS = 84.0
+MESH_PER_FRAME = 2
+MESH_CACHE_LIMIT = 256
+
+# v1 saves (32-wide faces, inner radius 8) still load. New saves are format 2.
+SAVE_FORMAT = 2
 
 # d index whose top sits at "sea level". Water fills air below this.
 SEA_LEVEL = 8
@@ -37,8 +48,16 @@ DEFAULT_TIME_SCALE = 1.0
 SIM_GATE_BUDGET = 48
 SIM_TICK_HZ = 10.0
 
-# Creative flight.
-FLY_SPEED = 12.0
+# Analog solver. At or under this many nodes, use Gaussian elimination.
+# Above it, Gauss-Seidel. Zero analog nodes stays on the boolean path.
+ANALOG_MNA_LIMIT = 40
+# Cross-section of the trace a conductor block stands in for. 1e-8 m² is
+# 0.01 mm², so R = ρ / 1e-8 and copper is about 1.7 ohm per metre.
+TRACE_AREA_M2 = 1.0e-8
+
+# Creative flight. A bit faster than the 100 m prototype so a 400 m loop
+# is still a short flight.
+FLY_SPEED = 22.0
 WALK_SPEED = 4.5
 EYE_HEIGHT = 1.62
 MOUSE_SENSITIVITY = 90.0

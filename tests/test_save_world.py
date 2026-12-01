@@ -34,6 +34,46 @@ def test_roundtrip_save_keeps_edits_and_player():
     assert restored.get(other) == fresh.get(other)
 
 
+def test_format1_save_migrates_and_keeps_a_small_planet():
+    import json
+    import zlib
+
+    from magnum_opus.materials import STONE as STONE_ID
+    from magnum_opus.savefile import MAGIC
+
+    state = {
+        "format": 1,
+        "mode": "globe",
+        "seed": 3,
+        "face_size": 32,
+        "depth": 16,
+        "inner_radius": 8.0,
+        "block_size": 1.0,
+        "sea_level": 8,
+        "mantle_top": 1,
+        "time_s": 10.0,
+        "time_scale": 1.0,
+        "player": {"flying": True},
+        "edits": [[4, 1, 1, 4, STONE_ID]],
+        "aux": [],
+    }
+    blob = MAGIC + zlib.compress(json.dumps(state).encode("utf-8"))
+    loaded = loads(blob)
+    assert loaded["format"] == 2
+    assert loaded["migrated_from"] == 1
+    world, player = world_from_state(loaded)
+    assert world.face_size == 32
+    assert world.inner_radius == 8.0
+    assert world.get((4, 1, 1, 4)) == STONE_ID
+    assert player["flying"] is True
+
+
+def test_default_globe_circumference_is_hundreds_of_metres():
+    world = World()
+    radius = world.inner_radius + (world.sea_level + 1) * world.block_size
+    assert 2.0 * math.pi * radius > 350.0
+
+
 def test_bad_save_is_rejected():
     try:
         loads(b"nope")
