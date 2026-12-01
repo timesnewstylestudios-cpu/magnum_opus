@@ -8,8 +8,10 @@ small. Chunks are only a meshing subdivision; the authoritative value is
 from __future__ import annotations
 
 import math
+import threading
 
 from magnum_opus import materials as M
+from magnum_opus.analog import AnalogField
 from magnum_opus.circuits import CircuitSim
 from magnum_opus.config import (
     BLOCK_SIZE,
@@ -33,6 +35,8 @@ from magnum_opus.coords import (
     step_globe,
 )
 from magnum_opus.geom import add, length, mul, normalize, reject, sub
+from magnum_opus.programs import COUNTER_TO_LAMPS
+from magnum_opus.terminal import terminal_powers_lamp
 from magnum_opus.terrain import generate_column
 
 
@@ -74,9 +78,14 @@ class World:
         self.time_scale = 1.0
         self.edits: dict[tuple, int] = {}
         self.aux: dict[tuple, int] = {}
+        self.device_data: dict[tuple, dict] = {}
+        self.terminal_masks: dict[tuple, int] = {}
         self._columns: dict[tuple, list[int]] = {}
         self.dirty_chunks: set[tuple] = set()
         self.circuit = CircuitSim(self.step)
+        self.analog = AnalogField()
+        self.sim_level = "boolean"
+        self.mesh_lock = threading.Lock()
         self.faces = 6 if mode == "globe" else 1
 
     # --- coordinates -----------------------------------------------------
@@ -179,6 +188,15 @@ class World:
                 self.aux[pos] = aux
             else:
                 self.aux.pop(pos, None)
+            if mat == M.RESISTOR and pos not in self.device_data:
+                self.device_data[pos] = {"ohms": 1000.0}
+            elif mat == M.TERMINAL and "source" not in self.device_data.get(pos, {}):
+                self.device_data[pos] = {"source": COUNTER_TO_LAMPS, "port_base": 0, "cursor": 0}
+            elif mat not in (M.RESISTOR, M.TERMINAL):
+                self.device_data.pop(pos, None)
+        if mat == M.AIR:
+            self.device_data.pop(pos, None)
+            self.terminal_masks.pop(pos, None)
         self._mark_dirty(pos)
         if sync:
             self.resync_circuit()
@@ -201,10 +219,17 @@ class World:
     # --- circuits --------------------------------------------------------
 
     def resync_circuit(self) -> None:
+        # Analog first so gate inputs can read voltages, then digital, then
+        # analog again so gate outputs can drive the nodes they touch.
+        self.analog.rebuild(self, gate_voltage_fn=None)
+        self.circuit.external_level = self.analog.bit
         self.circuit.clear()
+        digital = {"wire", "junction", "power", "switch", "lamp", "clock", "nand", "and", "or", "not", "xor"}
         for pos, mat in self.edits.items():
             kind = M.circuit_kind(mat)
-            if not kind:
+            if kind not in digital:
+                continue
+            if pos in self.analog.claimed and kind in ("wire", "junction", "lamp"):
                 continue
             facing, state, roll = unpack_aux(self.aux.get(pos, 0))
             self.circuit.place(pos, kind, facing=facing, roll=roll, state=state)
@@ -214,9 +239,49 @@ class World:
             self.circuit.adapt(self.sim_budget)
         else:
             self.circuit.settle()
+        if self.analog.claimed:
+            self.analog.rebuild(self, gate_voltage_fn=self._gate_drive)
+            self.circuit.external_level = self.analog.bit
+            self.circuit.settle()
+        self.sim_level = self._sim_level_name()
+
+    def _gate_drive(self, pos: tuple):
+        for gate, level in self.circuit.gate_out.items():
+            comp = self.circuit.components.get(gate)
+            if comp is not None and self.step(gate, comp.facing) == pos:
+                return 1 if level else 0
+        return None
+
+    def _sim_level_name(self) -> str:
+        analog = self.analog.mode
+        compiled = bool(self.circuit.compiled)
+        if analog == "boolean":
+            return "compiled" if compiled else "boolean"
+        if compiled:
+            return analog + "+compiled"
+        return analog
+
+    def adjust_resistor(self, pos: tuple, factor: float) -> float | None:
+        if self.get(pos) != M.RESISTOR:
+            return None
+        data = self.device_data.setdefault(pos, {"ohms": 1000.0})
+        ohms = float(data.get("ohms", 1000.0)) * factor
+        if ohms < 1.0:
+            ohms = 1.0
+        if ohms > 1.0e9:
+            ohms = 1.0e9
+        data["ohms"] = ohms
+        self.resync_circuit()
+        return ohms
 
     def lamp_lit(self, pos: tuple) -> bool:
         if self.get(pos) != M.LAMP:
+            return False
+        if self.analog.lamp_on(pos):
+            return True
+        if terminal_powers_lamp(self, pos):
+            return True
+        if pos in self.analog.claimed:
             return False
         return self.circuit.lamp_on(pos)
 
@@ -375,8 +440,16 @@ class World:
         aux = []
         for pos, value in sorted(self.aux.items()):
             aux.append([pos[0], pos[1], pos[2], pos[3], value])
+        devices = []
+        for pos, data in sorted(self.device_data.items()):
+            item = {"pos": [pos[0], pos[1], pos[2], pos[3]]}
+            for key, value in data.items():
+                item[key] = value
+            devices.append(item)
         return {
-            "format": 1,
+            "format": 2,
+            "view_radius": None,
+            "devices": devices,
             "mode": self.mode,
             "seed": self.seed,
             "face_size": self.face_size,
@@ -393,7 +466,7 @@ class World:
         }
 
     def apply_state(self, state: dict) -> dict:
-        if state.get("format") != 1:
+        if state.get("format") not in (1, 2):
             raise ValueError(f"unsupported save format {state.get('format')}")
         for key in ("mode", "seed", "face_size", "depth"):
             if state.get(key) != getattr(self, key):
@@ -410,13 +483,22 @@ class World:
         for item in state.get("aux", []):
             pos = (int(item[0]), int(item[1]), int(item[2]), int(item[3]))
             self.aux[pos] = int(item[4])
+        self.device_data = {}
+        self.terminal_masks = {}
+        for item in state.get("devices", []):
+            raw = item.get("pos")
+            if not raw or len(raw) != 4:
+                continue
+            pos = (int(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]))
+            self.device_data[pos] = {key: value for key, value in item.items() if key != "pos"}
         self.resync_circuit()
         return state.get("player", {})
 
 
 def world_from_state(state: dict) -> tuple[World, dict]:
-    if state.get("format") != 1:
-        raise ValueError(f"unsupported save format {state.get('format')}")
+    from magnum_opus.savefile import migrate
+
+    state = migrate(dict(state))
     world = World(
         seed=int(state["seed"]),
         mode=str(state["mode"]),

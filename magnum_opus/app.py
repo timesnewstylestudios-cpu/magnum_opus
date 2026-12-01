@@ -20,6 +20,7 @@ from magnum_opus.config import (
     EYE_HEIGHT,
     FLY_SPEED,
     GRAVITY,
+    MESH_PER_FRAME,
     SAVE_DIR_NAME,
     SIM_TICK_HZ,
     WALK_SPEED,
@@ -29,7 +30,10 @@ from magnum_opus.flight import Flyer
 from magnum_opus.geom import add, dot, length, mul, normalize, sub
 from magnum_opus.input_map import GAMEPAD_BUTTONS, apply_deadzone, trigger_down
 from magnum_opus.inventory import Inventory
-from magnum_opus.materials import AIR, PALETTE_PAGES, SWITCH, get_material
+from magnum_opus.materials import AIR, PALETTE_PAGES, PROBE, RESISTOR, SWITCH, TERMINAL, get_material
+from magnum_opus.programs import ADD_TWO_SWITCHES, COUNTER_TO_LAMPS
+from magnum_opus.stream import ChunkStreamer
+from magnum_opus.terminal import TerminalSession
 from magnum_opus.savefile import SaveError, dumps, loads
 from magnum_opus.textures import TILES_X, TILES_Y, build_atlas, encode_png
 from magnum_opus.world import World, world_from_state
@@ -125,15 +129,23 @@ class Client:
         self.pad_prev: set[str] = set()
         self.trigger_prev = {"place": False, "break": False}
         self.driver = None
+        self.streamer = None
+        self.terminal_pos = None
+        self.terminal_session = None
+        self.terminal_panel = None
+        self.terminal_text = None
 
     def bootstrap(self) -> None:
         self._load_world()
         self._build_texture()
         self._build_shader()
-        self._mesh_all()
+        self.streamer = ChunkStreamer(
+            self.world, self.tile_of, TILES_X, TILES_Y, self.lamp_tile, background=not self.args.screenshot_dir
+        )
         self._build_hud()
         eye, heading = self.world.spawn_pose()
         self.flyer = Flyer(eye, heading, pitch=-0.15, flying=True)
+        self._warm_view(eye, limit=16)
         if not self.args.screenshot_dir:
             self.mouse.locked = True
         self.driver = self.Entity(ignore_paused=True)
@@ -225,35 +237,42 @@ void main() {
 """,
         )
 
-    def _mesh_all(self) -> None:
-        assert self.world is not None
-        for key in self.world.iter_chunk_keys():
-            self._remesh(key)
-        self.world.dirty_chunks.clear()
+    def _warm_view(self, xyz: tuple, limit: int = 80) -> None:
+        """Mesh the nearest chunks on this thread so a view is not empty."""
+        assert self.streamer is not None
+        keys = self.streamer.desired(xyz)[:limit]
+        self.streamer.sync_build(keys)
+        for key in keys:
+            self._upload_cached(key)
 
-    def _remesh(self, key: tuple) -> None:
-        from magnum_opus.mesher import mesh_chunk
-
-        assert self.world is not None
-        vertices, normals, uvs, colors, indices = mesh_chunk(
-            self.world, key, self.tile_of, TILES_X, TILES_Y, self.lamp_tile
-        )
+    def _upload_cached(self, key: tuple) -> None:
+        assert self.streamer is not None
+        mesh = self.streamer.cache.get(key)
+        if mesh is None:
+            return
+        vertices, normals, uvs, colors, indices = mesh
         old = self.chunks.pop(key, None)
         if old is not None:
             self.destroy(old)
         if not indices:
             return
-        model = self.Mesh(
-            vertices=vertices,
-            normals=normals,
-            uvs=uvs,
-            colors=colors,
-            triangles=indices,
-        )
+        model = self.Mesh(vertices=vertices, normals=normals, uvs=uvs, colors=colors, triangles=indices)
         entity = self.Entity(model=model, shader=self.shader, double_sided=True)
         entity.setTexture(self.atlas)
         self.chunks[key] = entity
         self._push_light(entity)
+
+    def _remesh(self, key: tuple) -> None:
+        from magnum_opus.mesher import mesh_chunk
+
+        assert self.world is not None and self.streamer is not None
+        self.streamer.invalidate(key)
+        vertices, normals, uvs, colors, indices = mesh_chunk(
+            self.world, key, self.tile_of, TILES_X, TILES_Y, self.lamp_tile
+        )
+        self.streamer.cache[key] = (vertices, normals, uvs, colors, indices)
+        self.streamer.dirty.discard(key)
+        self._upload_cached(key)
 
     def _push_light(self, entity=None) -> None:
         assert self.world is not None
@@ -326,11 +345,14 @@ void main() {
             dt = 0.05
         assert self.world is not None and self.flyer is not None
         self.world.time_s += dt * self.world.time_scale
-        self._look(dt)
-        self._move(dt)
+        if self.terminal_session is None:
+            self._look(dt)
+            self._move(dt)
         self._aim_camera()
         self._sim(dt)
+        self._run_terminal()
         self._flush_meshes()
+        self._stream(dt)
         self._sky()
         self._push_light()
         self._hud()
@@ -421,6 +443,187 @@ void main() {
         for key in dirty:
             self._remesh(key)
 
+    def _stream(self, _dt: float) -> None:
+        assert self.streamer is not None and self.flyer is not None
+        xyz = self.flyer.pos
+        for key in self.streamer.desired(xyz):
+            if key not in self.chunks:
+                self.streamer.request(key)
+        for key in list(self.chunks):
+            if self.streamer.too_far(xyz, key):
+                entity = self.chunks.pop(key)
+                self.destroy(entity)
+        uploaded = 0
+        while uploaded < MESH_PER_FRAME:
+            try:
+                key = self.streamer.ready.get_nowait()
+            except Exception:
+                break
+            if not self.streamer.too_far(xyz, key):
+                self._upload_cached(key)
+            uploaded += 1
+
+    def _run_terminal(self) -> None:
+        if self.terminal_session is None or self.terminal_pos is None or self.world is None:
+            return
+        if self.terminal_session.running:
+            self.terminal_session.run_slice(self.world, self.terminal_pos, steps=12)
+            self._touch_terminal_lamps()
+        self._refresh_terminal_ui()
+
+    def _open_context(self) -> None:
+        assert self.world is not None
+        hit = self._ray()
+        if hit is not None and self.world.get(hit[0]) == TERMINAL:
+            if self.terminal_pos == hit[0]:
+                self._close_terminal()
+            else:
+                self._open_terminal(hit[0])
+            return
+        if self.terminal_session is not None:
+            self._close_terminal()
+            return
+        self.encyclopedia = not self.encyclopedia
+
+    def _open_terminal(self, pos: tuple) -> None:
+        assert self.world is not None
+        data = self.world.device_data.get(pos, {})
+        source = data.get("source", COUNTER_TO_LAMPS)
+        self.terminal_pos = pos
+        self.terminal_session = TerminalSession(source)
+        self.terminal_session.cursor = int(data.get("cursor", len(source)))
+        self.terminal_session.port_base = int(data.get("port_base", 0))
+        self.mouse.locked = False
+        self.encyclopedia = False
+        if self.terminal_panel is None:
+            self.terminal_panel = self.Entity(
+                parent=self.camera.ui,
+                model="quad",
+                color=self.color.rgba(8, 16, 14, 230),
+                scale=(1.15, 0.78),
+                position=(0, 0.02),
+                z=0,
+            )
+            self.terminal_text = self.Text(
+                parent=self.camera.ui,
+                text="",
+                position=(-0.52, 0.36),
+                scale=0.55,
+                origin=(-0.5, 0.5),
+                color=self.color.rgba(170, 255, 190, 255),
+                z=-1,
+            )
+        self.terminal_panel.enabled = True
+        self.terminal_text.enabled = True
+        self._refresh_terminal_ui()
+
+    def _close_terminal(self) -> None:
+        self._store_terminal()
+        self.terminal_pos = None
+        self.terminal_session = None
+        if self.terminal_panel is not None:
+            self.terminal_panel.enabled = False
+        if self.terminal_text is not None:
+            self.terminal_text.enabled = False
+        if not self.args.screenshot_dir:
+            self.mouse.locked = True
+
+    def _store_terminal(self) -> None:
+        if self.world is None or self.terminal_pos is None or self.terminal_session is None:
+            return
+        self.world.device_data[self.terminal_pos] = {
+            "source": self.terminal_session.source,
+            "cursor": self.terminal_session.cursor,
+            "port_base": self.terminal_session.port_base,
+        }
+
+    def _refresh_terminal_ui(self) -> None:
+        if self.terminal_text is not None and self.terminal_session is not None:
+            self.terminal_text.text = self.terminal_session.panel_text()
+
+    def _terminal_key(self, key: str) -> bool:
+        session = self.terminal_session
+        pos = self.terminal_pos
+        assert session is not None and pos is not None and self.world is not None
+        if key == "escape":
+            self._close_terminal()
+            return True
+        if key in ("f5", "f9", "f8"):
+            return False
+        if key == "f3":
+            session.assemble_and_load()
+        elif key == "f6":
+            session.step_once(self.world, pos)
+            self._touch_terminal_lamps()
+        elif key == "f7":
+            session.running = not session.running
+            session.message = "running" if session.running else "stopped"
+        elif key == "f4":
+            session.reset_cpu()
+            self.world.terminal_masks[pos] = 0
+            self._touch_terminal_lamps()
+        elif key == "f1":
+            session.source = COUNTER_TO_LAMPS
+            session.cursor = len(session.source)
+            session.running = False
+        elif key == "f2":
+            session.source = ADD_TWO_SWITCHES
+            session.cursor = len(session.source)
+            session.running = False
+        elif key == "backspace":
+            session.backspace()
+        elif key == "enter":
+            session.insert("\n")
+        elif key == "space":
+            session.insert(" ")
+        elif key == "left arrow":
+            session.move(-1)
+        elif key == "right arrow":
+            session.move(1)
+        elif len(key) == 1 and key.isprintable():
+            session.insert(key)
+        elif key in ("minus", "semicolon", "colon", "period", "comma", "slash"):
+            session.insert({"minus": "-", "semicolon": ";", "colon": ":", "period": ".", "comma": ",", "slash": "/"}[key])
+        else:
+            return False
+        self._store_terminal()
+        self._refresh_terminal_ui()
+        return True
+
+    def _touch_terminal_lamps(self) -> None:
+        if self.world is None or self.terminal_pos is None:
+            return
+        self.world.dirty_chunks.add(self.world.chunk_key(self.terminal_pos))
+        direction = 0
+        while direction < 6:
+            nxt = self.world.step(self.terminal_pos, direction)
+            if nxt is not None:
+                self.world.dirty_chunks.add(self.world.chunk_key(nxt))
+            direction += 1
+
+    def _probe_text(self, pos: tuple) -> str:
+        assert self.world is not None
+        volts = self.world.analog.voltage.get(pos)
+        amps = self.world.analog.current.get(pos)
+        power = self.world.analog.power.get(pos)
+        if volts is not None or amps is not None or power is not None:
+            return (
+                f"probe  {volts or 0.0:.3f} V   {amps or 0.0:.4f} A   {power or 0.0:.4f} W"
+                f"   ({self.world.sim_level})"
+            )
+        if self.world.circuit.components.get(pos) is not None:
+            return "probe  digital block"
+        return "probe  no circuit"
+
+    def _tweak_resistor(self, factor: float) -> None:
+        assert self.world is not None
+        hit = self._ray()
+        if hit is None or self.world.get(hit[0]) != RESISTOR:
+            return
+        ohms = self.world.adjust_resistor(hit[0], factor)
+        if ohms is not None:
+            self._say(f"Resistor {ohms:g} ohm")
+
     def _sky(self) -> None:
         assert self.world is not None and self.flyer is not None
         up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
@@ -456,8 +659,13 @@ void main() {
             f"holding {mat.name}   facing {facing}   roll {self.roll}",
         ]
         if self.help_on:
-            lines.append("WASD fly  mouse look  LMB break  RMB place/toggle  1-9 bar  wheel  Tab page")
-            lines.append("R roll  F walk/fly  E notes  F5 save  F9 load  F8 stamp 4-bit adder  -/= time")
+            lines.append("WASD fly  mouse look  LMB break  RMB place  1-9 bar  Tab page  E terminal or notes")
+            lines.append("F fly  F5 save  F9 load  F8 adder  -/= time  [ ] resistor  probe shows V/I/P")
+        lines.append(f"sim {self.world.sim_level}")
+        if self._selected() == PROBE:
+            hit = self._ray()
+            if hit is not None:
+                lines.append(self._probe_text(hit[0]))
         if self.message_t > 0 and self.message:
             lines.append(self.message)
         if self.encyclopedia:
@@ -566,6 +774,8 @@ void main() {
         self.world.set_block(prev, mat, facing=facing, roll=self.roll, state=0)
 
     def _input(self, key: str) -> None:
+        if self.terminal_session is not None and self._terminal_key(key):
+            return
         if key in [str(i) for i in range(1, 10)]:
             self.slot = int(key) - 1
             return
@@ -585,7 +795,7 @@ void main() {
             self.flyer.vertical_speed = 0.0
             self._say("Flying" if self.flyer.flying else "Walking the surface")
         elif key == "e":
-            self.encyclopedia = not self.encyclopedia
+            self._open_context()
         elif key == "h":
             self.help_on = not self.help_on
         elif key == "escape":
@@ -605,6 +815,10 @@ void main() {
             self._scale_time(0.5)
         elif key in ("=", "equals", "+"):
             self._scale_time(2.0)
+        elif key in ("[", "left bracket"):
+            self._tweak_resistor(0.1)
+        elif key in ("]", "right bracket"):
+            self._tweak_resistor(10.0)
         self._gamepad_buttons(key)
 
     def _gamepad_buttons(self, key: str) -> None:
@@ -629,7 +843,7 @@ void main() {
         if action == "toggle_fly":
             self._input("f")
         elif action == "encyclopedia":
-            self._input("e")
+            self._open_context()
         elif action == "hotbar_prev":
             self.slot = (self.slot - 1) % 9
         elif action == "hotbar_next":
@@ -726,13 +940,19 @@ void main() {
             self._say(str(exc))
             return
         # Rebuild the world from the file, then remesh.
+        if self.streamer is not None:
+            self.streamer.close()
         self.world, player = world_from_state(state)
         for ent in list(self.chunks.values()):
             self.destroy(ent)
         self.chunks.clear()
         self.lamp_cache.clear()
-        self._mesh_all()
+        self.streamer = ChunkStreamer(
+            self.world, self.tile_of, TILES_X, TILES_Y, self.lamp_tile, background=not self.args.screenshot_dir
+        )
         self._apply_player(player)
+        if self.flyer is not None:
+            self._warm_view(self.flyer.pos, limit=16)
         self._say(f"Loaded {path}")
 
     def _apply_player(self, player: dict) -> None:
@@ -779,16 +999,19 @@ void main() {
         if self.frame == 3:
             self._pose_wide()
         elif self.frame == 5:
+            self._warm_view(self.flyer.pos, limit=100)
             self._grab(folder / "globe.png")
         elif self.frame == 6:
             self._pose_surface()
         elif self.frame == 8:
+            self._warm_view(self.flyer.pos, limit=80)
             self._grab(folder / "surface.png")
         elif self.frame == 9:
             self._stamp()
             self._flush_meshes()
             self._pose_adder()
         elif self.frame == 12:
+            self._warm_view(self.flyer.pos, limit=40)
             self._grab(folder / "adder.png")
             print(f"wrote screenshots in {folder}")
             self.application.quit()
@@ -801,7 +1024,8 @@ void main() {
         from magnum_opus.geom import reject
 
         direction = normalize((1.1, 0.45, 0.9))
-        self.flyer.pos = mul(direction, 40.0)
+        outer = self.world.inner_radius + self.world.depth * self.world.block_size
+        self.flyer.pos = mul(direction, outer + 40.0)
         # Pitch near -90° looks from this perch straight back at the centre.
         self.flyer.heading = normalize(reject((1.0, 0.0, 0.0), direction))
         self.flyer.pitch = -1.45

@@ -82,6 +82,11 @@ def _icon(kind: str) -> bytearray:
         "or": (90, 45, 20),
         "not": (90, 25, 35),
         "xor": (20, 70, 50),
+        "terminal": (20, 50, 40),
+        "battery": (20, 80, 40),
+        "resistor": (120, 90, 40),
+        "nmos": (40, 60, 110),
+        "pmos": (110, 40, 80),
     }[kind]
     salt = {
         "wire": 1,
@@ -96,6 +101,11 @@ def _icon(kind: str) -> bytearray:
         "or": 10,
         "not": 11,
         "xor": 12,
+        "terminal": 13,
+        "battery": 14,
+        "resistor": 15,
+        "nmos": 16,
+        "pmos": 17,
     }[kind]
     buf = bytearray(TILE * TILE * 4)
     _fill(buf, base, salt, 12)

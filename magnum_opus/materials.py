@@ -76,6 +76,12 @@ GATE_AND = 30
 GATE_OR = 31
 GATE_NOT = 32
 GATE_XOR = 33
+TERMINAL = 34
+BATTERY = 35
+RESISTOR = 36
+NMOS = 37
+PMOS = 38
+PROBE = 39
 
 MATERIALS: dict[int, Material] = {}
 
@@ -290,6 +296,42 @@ _add(_m(
     solid=True, opaque=True, replaceable=False, circuit="xor", rgb=(40, 130, 90),
     blurb="Output is 1 when the inputs differ. Two XORs and a carry chain are the usual ripple adder.",
 ))
+_add(_m(
+    id=TERMINAL, key="terminal", name="Terminal", category="device", formula="MOM-8",
+    density_kg_m3=1200, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=2.0,
+    solid=True, opaque=True, replaceable=False, circuit="terminal", rgb=(40, 60, 50),
+    blurb="A screen for the MOM-8 machine. Look at it and press E (or gamepad Y) to write assembly, assemble, step, and run. The six faces are I/O ports: a switch on a face is an input, a lamp on a face shows that output.",
+))
+_add(_m(
+    id=BATTERY, key="battery", name="Battery", category="device", formula="alkaline cell",
+    density_kg_m3=2500, resistivity_ohm_m=0.5, melting_point_k=None, hardness_mohs=2.0,
+    solid=True, opaque=True, replaceable=False, circuit="battery", rgb=(30, 90, 40),
+    blurb="A 1.5 V cell with about 0.5 ohm internal resistance. The output face is positive and the opposite face is negative. This is an analog source; the digital power block is still the logic-1 source.",
+))
+_add(_m(
+    id=RESISTOR, key="resistor", name="Resistor", category="device", formula="carbon film",
+    density_kg_m3=2000, resistivity_ohm_m=1000.0, melting_point_k=None, hardness_mohs=2.0,
+    solid=True, opaque=True, replaceable=False, circuit="resistor", rgb=(180, 140, 70),
+    blurb="A two-terminal resistor along the facing axis. Default 1000 ohm. [ and ] while looking at it divide or multiply that value by ten. Power is I²R.",
+))
+_add(_m(
+    id=NMOS, key="nmos", name="NMOS", category="device", formula="Si MOSFET",
+    density_kg_m3=2329, resistivity_ohm_m=2.3e3, melting_point_k=1687, hardness_mohs=6.5,
+    solid=True, opaque=True, replaceable=False, circuit="nmos", rgb=(70, 90, 140),
+    blurb="Enhancement NMOS, switch-level. Drain is the facing side, source is opposite, gate is the side chosen by roll. The channel is about 50 ohm when Vgs exceeds 1 V, and essentially open otherwise.",
+))
+_add(_m(
+    id=PMOS, key="pmos", name="PMOS", category="device", formula="Si MOSFET",
+    density_kg_m3=2329, resistivity_ohm_m=2.3e3, melting_point_k=1687, hardness_mohs=6.5,
+    solid=True, opaque=True, replaceable=False, circuit="pmos", rgb=(140, 70, 110),
+    blurb="Enhancement PMOS. Same pin order as the NMOS. The channel conducts when the source is about 1 V above the gate.",
+))
+_add(_m(
+    id=PROBE, key="probe", name="Probe", category="tool", formula="meter",
+    density_kg_m3=500, resistivity_ohm_m=1e12, melting_point_k=None, hardness_mohs=None,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(220, 220, 80),
+    blurb="A readout, not a block. With the probe selected, the block you look at shows voltage, current, and power if it is in an analog network, or its logic level if it is digital.",
+))
 
 
 BY_KEY = {mat.key: mat for mat in MATERIALS.values()}
@@ -301,7 +343,8 @@ PALETTE_PAGES: list[list[int]] = [
     [GRASS, DIRT, SAND, SNOW, ICE, STONE, MANTLE, WOOD, LEAVES],
     [COAL, IRON_ORE, COPPER_ORE, GOLD_ORE, BAUXITE, QUARTZ, IRON, COPPER, GOLD],
     [ALUMINUM, SILICON, GLASS, WIRE, JUNCTION, POWER, SWITCH, LAMP, CLOCK],
-    [GATE_NAND, GATE_AND, GATE_OR, GATE_NOT, GATE_XOR],
+    [GATE_NAND, GATE_AND, GATE_OR, GATE_NOT, GATE_XOR, TERMINAL, BATTERY, RESISTOR, NMOS],
+    [PMOS, PROBE, IRON, COPPER],
 ]
 
 

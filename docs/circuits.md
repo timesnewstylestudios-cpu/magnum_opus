@@ -67,6 +67,9 @@ A 4-bit adder is 20 gates. Under the default budget it stays event-driven.
 Tests force `budget=1` and check that the compiled adder still matches
 `a + b + cin` for every input.
 
+Analog batteries, resistors, and MOSFETs are a separate solver. See
+[analog.md](analog.md). A net with none of those stays on this boolean path.
+
 ## Building an adder
 
 One full adder:

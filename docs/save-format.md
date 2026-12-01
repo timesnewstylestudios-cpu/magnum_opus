@@ -11,14 +11,16 @@ offset 0, 4 bytes    ASCII "MOP1"
 offset 4, the rest   zlib stream of UTF-8 JSON
 ```
 
-The JSON object is sorted and compact. `format` is `1`. Unknown format numbers
-are rejected.
+The JSON object is sorted and compact. Current `format` is `2`. A format-1
+file from the first milestone is migrated on load: edits and the old planet
+size are kept, `format` becomes 2, and `migrated_from` is 1. Unknown format
+numbers are rejected.
 
 ## JSON fields
 
 | Field | Meaning |
 | --- | --- |
-| `format` | `1` |
+| `format` | `2` (loader also accepts `1` and migrates it) |
 | `mode` | `"globe"` or `"flat"` |
 | `seed` | Terrain seed. Columns are regenerated from this, not stored. |
 | `face_size`, `depth` | Grid shape. Must match the world you load into. |
@@ -29,6 +31,8 @@ are rejected.
 | `player` | Position, heading, pitch, flying flag, hotbar slot and page. |
 | `edits` | List of `[face, u, v, depth, material_id]`. Only cells that differ from the generated terrain. |
 | `aux` | List of `[face, u, v, depth, bits]` for devices. |
+| `devices` | Format 2. Terminal source text, cursor, port base, resistor ohms. |
+| `view_radius` | Optional. Null means the client's current streaming radius. |
 
 `aux` bits:
 
