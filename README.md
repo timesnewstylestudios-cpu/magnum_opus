@@ -23,8 +23,10 @@ before the full chunks arrive.
 
 ![Survival, with real item counts](docs/screenshots/survival.png)
 
-The license is [CC0-1.0](LICENSE). Textures are generated in code. Nothing
-here is taken from Minecraft.
+The license is [CC0-1.0](LICENSE). Contributions are dedicated to the public
+domain under the same license. Textures are generated in code. Nothing here
+is taken from Minecraft. The capability guide, including what Python each
+subsystem needs, is [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Install and run
 
@@ -257,6 +259,14 @@ handful of nodes is well under a millisecond.
 - Cython is optional and was not required to produce the numbers above.
 - Gamepad code is in the client; no controller was attached during development here.
 - F8's adder is a long strip and crosses a face edge. The stamp searches for an origin where those cells do not land on top of each other. A very small flat map can refuse the stamp; place the gates yourself, or use the globe.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) is the skill guide: setup on the Python
+3.12 CI uses, the pure-Python rule for hot loops, a capability matrix for
+each subsystem, near-term tasks, and the next milestone (a gate-and-chip
+computer you can build in survival, on a larger planet, with a measured
+optional Cython pass). English only.
 
 ## Later
 
