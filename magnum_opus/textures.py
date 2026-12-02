@@ -87,6 +87,9 @@ def _icon(kind: str) -> bytearray:
         "resistor": (120, 90, 40),
         "nmos": (40, 60, 110),
         "pmos": (110, 40, 80),
+        "furnace": (80, 50, 40),
+        "workbench": (110, 80, 40),
+        "chip": (30, 120, 80),
     }[kind]
     salt = {
         "wire": 1,
@@ -106,6 +109,9 @@ def _icon(kind: str) -> bytearray:
         "resistor": 15,
         "nmos": 16,
         "pmos": 17,
+        "furnace": 18,
+        "workbench": 19,
+        "chip": 20,
     }[kind]
     buf = bytearray(TILE * TILE * 4)
     _fill(buf, base, salt, 12)
@@ -136,6 +142,19 @@ def _icon(kind: str) -> bytearray:
         _rect(buf, 3, 3, 10, 4, light)
         _rect(buf, 9, 3, 10, 12, light)
         _set(buf, 12, 12, light)
+    elif kind == "furnace":
+        _rect(buf, 3, 2, 12, 13, (40, 30, 28))
+        _rect(buf, 5, 8, 10, 12, (220, 120, 40))
+    elif kind == "workbench":
+        _rect(buf, 1, 6, 14, 8, (90, 60, 30))
+        _rect(buf, 3, 9, 4, 14, (70, 48, 24))
+        _rect(buf, 11, 9, 12, 14, (70, 48, 24))
+    elif kind == "chip":
+        _rect(buf, 4, 4, 11, 11, (20, 80, 50))
+        _rect(buf, 2, 6, 3, 7, (200, 200, 180))
+        _rect(buf, 12, 6, 13, 7, (200, 200, 180))
+        _rect(buf, 6, 2, 7, 3, (200, 200, 180))
+        _rect(buf, 6, 12, 7, 13, (200, 200, 180))
     else:
         # A small plus / cross so binary gates read as devices, colour tells them apart.
         _rect(buf, 3, 7, 12, 8, light)

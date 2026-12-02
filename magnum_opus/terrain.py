@@ -48,6 +48,11 @@ def _ore(seed: int, face: int, u: int, v: int, d: int, surf: int, lat_deg: float
         return M.COAL
     if depth_m <= 4 and lat_deg < 32.0 and 780 <= roll < 980:
         return M.BAUXITE
+    # Rare crustal traces used as dopants. They sit beside quartz, not in the gold band.
+    if mantle_top < d <= mantle_top + 5 and 1400 <= roll < 1460:
+        return M.PHOSPHORUS
+    if mantle_top < d <= mantle_top + 5 and 1460 <= roll < 1520:
+        return M.BORON
     if roll % 19 == 0:
         return M.QUARTZ
     return M.STONE

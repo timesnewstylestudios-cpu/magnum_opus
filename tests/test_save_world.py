@@ -59,8 +59,9 @@ def test_format1_save_migrates_and_keeps_a_small_planet():
     }
     blob = MAGIC + zlib.compress(json.dumps(state).encode("utf-8"))
     loaded = loads(blob)
-    assert loaded["format"] == 2
+    assert loaded["format"] == 3
     assert loaded["migrated_from"] == 1
+    assert loaded["survival"] is False
     world, player = world_from_state(loaded)
     assert world.face_size == 32
     assert world.inner_radius == 8.0

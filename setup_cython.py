@@ -26,6 +26,7 @@ setup(
             "magnum_opus/mesher.py",
             "magnum_opus/circuits.py",
             "magnum_opus/analog.py",
+            "magnum_opus/lod.py",
         ],
         compiler_directives={
             "language_level": "3",

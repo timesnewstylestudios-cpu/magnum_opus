@@ -82,6 +82,17 @@ RESISTOR = 36
 NMOS = 37
 PMOS = 38
 PROBE = 39
+FURNACE = 40
+WORKBENCH = 41
+CHIP = 42
+PHOSPHORUS = 43
+BORON = 44
+N_SILICON = 45
+P_SILICON = 46
+WOOD_PICK = 47
+STONE_PICK = 48
+COPPER_PICK = 49
+IRON_PICK = 50
 
 MATERIALS: dict[int, Material] = {}
 
@@ -332,6 +343,72 @@ _add(_m(
     solid=False, opaque=False, replaceable=True, circuit="", rgb=(220, 220, 80),
     blurb="A readout, not a block. With the probe selected, the block you look at shows voltage, current, and power if it is in an analog network, or its logic level if it is digital.",
 ))
+_add(_m(
+    id=FURNACE, key="furnace", name="Furnace", category="device", formula="stone firebox",
+    density_kg_m3=2400, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=3.0,
+    solid=True, opaque=True, replaceable=False, circuit="furnace", rgb=(90, 70, 60),
+    blurb="A coal fire. Ore and carbon go in; metal or silicon comes out. See the crafting list for the reactions.",
+))
+_add(_m(
+    id=WORKBENCH, key="workbench", name="Chip workbench", category="device", formula="bench",
+    density_kg_m3=700, resistivity_ohm_m=1e8, melting_point_k=None, hardness_mohs=2.0,
+    solid=True, opaque=True, replaceable=False, circuit="workbench", rgb=(120, 90, 50),
+    blurb="A sub-grid where a verified circuit is packaged into one chip with named pins. Look at it and press E.",
+))
+_add(_m(
+    id=CHIP, key="chip", name="Chip", category="device", formula="Si die",
+    density_kg_m3=2329, resistivity_ohm_m=2.3e3, melting_point_k=1687, hardness_mohs=6.5,
+    solid=True, opaque=True, replaceable=False, circuit="chip", rgb=(40, 140, 90),
+    blurb="A packaged circuit: pins on the outside, a verified truth table or a nested chip inside.",
+))
+_add(_m(
+    id=PHOSPHORUS, key="phosphorus", name="Phosphorus", category="element", formula="P",
+    density_kg_m3=1820, resistivity_ohm_m=1e9, melting_point_k=317, hardness_mohs=0.5,
+    solid=True, opaque=True, replaceable=False, circuit="", rgb=(180, 50, 40),
+    blurb="A donor dopant. A few atoms in a silicon lattice add electrons, which makes n-type silicon. Found as a rare trace in the crust.",
+))
+_add(_m(
+    id=BORON, key="boron", name="Boron", category="element", formula="B",
+    density_kg_m3=2340, resistivity_ohm_m=1e6, melting_point_k=2349, hardness_mohs=9.3,
+    solid=True, opaque=True, replaceable=False, circuit="", rgb=(140, 150, 160),
+    blurb="An acceptor dopant. It leaves holes in silicon, which makes p-type. Harder than the stone around it; the pick still mines the host block.",
+))
+_add(_m(
+    id=N_SILICON, key="n_silicon", name="N-type silicon", category="material", formula="Si:P",
+    density_kg_m3=2329, resistivity_ohm_m=1e-2, melting_point_k=1687, hardness_mohs=6.5,
+    solid=True, opaque=True, replaceable=False, circuit="", rgb=(180, 190, 210),
+    blurb="Silicon doped with phosphorus. Electrons are the majority carrier.",
+))
+_add(_m(
+    id=P_SILICON, key="p_silicon", name="P-type silicon", category="material", formula="Si:B",
+    density_kg_m3=2329, resistivity_ohm_m=1e-2, melting_point_k=1687, hardness_mohs=6.5,
+    solid=True, opaque=True, replaceable=False, circuit="", rgb=(210, 180, 170),
+    blurb="Silicon doped with boron. Holes are the majority carrier.",
+))
+_add(_m(
+    id=WOOD_PICK, key="wood_pick", name="Wood pick", category="tool", formula="wood",
+    density_kg_m3=600, resistivity_ohm_m=1e10, melting_point_k=None, hardness_mohs=2.0,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(140, 100, 50),
+    blurb="A wooden pick. Full speed on dirt, coal, and the softer ores. Stone and iron ore take much longer.",
+))
+_add(_m(
+    id=STONE_PICK, key="stone_pick", name="Stone pick", category="tool", formula="stone, wood",
+    density_kg_m3=2500, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=6.0,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(130, 130, 120),
+    blurb="Mines stone and iron ore at full speed.",
+))
+_add(_m(
+    id=COPPER_PICK, key="copper_pick", name="Copper pick", category="tool", formula="Cu",
+    density_kg_m3=8960, resistivity_ohm_m=1.68e-8, melting_point_k=1358, hardness_mohs=3.0,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(180, 110, 70),
+    blurb="A copper pick. Faster than stone, same rocks.",
+))
+_add(_m(
+    id=IRON_PICK, key="iron_pick", name="Iron pick", category="tool", formula="Fe",
+    density_kg_m3=7874, resistivity_ohm_m=9.7e-8, melting_point_k=1811, hardness_mohs=4.5,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(190, 190, 200),
+    blurb="Mines quartz. That is the pick you want before reducing silica to silicon.",
+))
 
 
 BY_KEY = {mat.key: mat for mat in MATERIALS.values()}
@@ -344,7 +421,8 @@ PALETTE_PAGES: list[list[int]] = [
     [COAL, IRON_ORE, COPPER_ORE, GOLD_ORE, BAUXITE, QUARTZ, IRON, COPPER, GOLD],
     [ALUMINUM, SILICON, GLASS, WIRE, JUNCTION, POWER, SWITCH, LAMP, CLOCK],
     [GATE_NAND, GATE_AND, GATE_OR, GATE_NOT, GATE_XOR, TERMINAL, BATTERY, RESISTOR, NMOS],
-    [PMOS, PROBE, IRON, COPPER],
+    [PMOS, PROBE, FURNACE, WORKBENCH, CHIP, PHOSPHORUS, BORON, N_SILICON, P_SILICON],
+    [WOOD_PICK, STONE_PICK, COPPER_PICK, IRON_PICK],
 ]
 
 
