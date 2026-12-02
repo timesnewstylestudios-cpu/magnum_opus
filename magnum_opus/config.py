@@ -17,14 +17,21 @@ INNER_RADIUS = 55.0
 BLOCK_SIZE = 1.0
 CHUNK_SIZE = 8
 
-# Streaming. Only chunks near the player are meshed.
+# Streaming. Full meshes stay close. LOD summaries cover the rest of the
+# horizon. Unload radii are wider than load radii so a ring does not thrash.
 VIEW_RADIUS = 56.0
 UNLOAD_RADIUS = 84.0
+FULL_LOAD_RADIUS = 12.0
+FULL_UNLOAD_RADIUS = 20.0
+LOD_LOAD_RADIUS = 180.0
+LOD_UNLOAD_RADIUS = 210.0
 MESH_PER_FRAME = 2
-MESH_CACHE_LIMIT = 256
+UPLOAD_BUDGET_S = 0.004
+MESH_WORKERS = 2
+MESH_CACHE_LIMIT = 1024
 
-# v1 saves (32-wide faces, inner radius 8) still load. New saves are format 2.
-SAVE_FORMAT = 2
+# v1 and v2 saves still load. New saves are format 3 (survival flag, item counts).
+SAVE_FORMAT = 3
 
 # d index whose top sits at "sea level". Water fills air below this.
 SEA_LEVEL = 8

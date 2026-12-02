@@ -25,29 +25,40 @@ milestone is the top section. Later sections are not promises of order.
 - [x] Optional Cython build of the hot modules, pure Python by default
 - [x] Headless pytest and GitHub Actions
 
+## Done in 0.3
+
+- [x] Chip workbench: sub-grid, verified truth tables, nested adder and ALU, register, PC
+- [x] Chip CPU for MOM-8 checked against the emulator; decode and RAM still behavioral
+- [x] Survival toggle, tool tiers, real counts, furnace path from ore to a terminal
+- [x] Chunk summaries on disk, 2×/4×/8× LOD, horizon and frustum culling, skirts
+- [x] Priority load queue, two workers, upload time budget, unload hysteresis
+
 ## Survival
 
-- [ ] Break drops go into a finite inventory (the counter scaffold exists)
+- [x] Break drops go into a finite inventory
 - [ ] Food, breath, heat, and injury as plain physical models, not a quest line
-- [ ] Smelting and reduction: ore to metal, quartz toward silicon, using the melting points already on the materials
-- [ ] Tools whose cost is energy and material, not an XP track
+- [x] Smelting and reduction: ore to metal, quartz and sand to silicon, doping to n-type and p-type
+- [x] Tools whose cost is material and whose speed follows hardness
+- [ ] The furnace as a timed heat model instead of one keypress per recipe
 
 ## Chip workbench
 
-- [ ] A sub-grid inside a block, 1 mm or finer, for traces and devices
-- [ ] Doped silicon, oxide, metal layers as separate voxels on that grid
+- [x] A sub-grid inside a block for devices, and a chip you can place
+- [ ] A millimetre grid with oxide and metal layers as their own voxels
 - [x] A switch-level MOSFET (threshold, R_on / R_off) you can place in the world
 - [ ] A continuous transistor curve instead of the on/off model
-- [ ] Promote a verified sub-circuit from the workbench into a single world block (the compiler above is the voxel-scale version of this)
+- [x] Promote a verified sub-circuit into a chip (truth table or nested chips)
+- [ ] Opcode decode and the register file as chips, not as the Python step
 
 ## CPU and the in-game computer
 
 - [x] Terminal block: editor, assembler, step, run, reset, register and memory view
 - [x] I/O ports on the six faces (switches in, lamps out)
 - [x] Low nibble of ADD checked against the gate-level ripple adder
-- [ ] Clocked registers and a bus made of the existing gates
-- [ ] The rest of MOM-8 built from those gates (decode, register file, full 8-bit ALU)
-- [ ] Memory cells in the world, not only inside the emulator
+- [x] ALU, accumulator, and program counter as chips, driving the terminal
+- [ ] Clocked registers and a bus made of placed gates in the world
+- [ ] The rest of MOM-8 built from those gates (decode, register file)
+- [ ] Memory cells in the world, not only inside the ram chip
 
 ## Analog electricity
 
@@ -58,8 +69,8 @@ milestone is the top section. Later sections are not promises of order.
 ## Performance
 
 - [ ] Measure the Cython build against the pure Python mesher and terrain generator
-- [ ] Mesh only chunks near the player once the planet grows
-- [ ] Keep the inner core out of the mesh until a tunnel reaches it
+- [x] Mesh full chunks only near the player; draw summaries farther out
+- [x] Keep the inner core out of the mesh until a tunnel reaches it
 
 ## Planets
 

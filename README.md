@@ -5,16 +5,23 @@ rock, metal, and sand on a small round world, and the long aim is to build,
 from those materials, the devices that explain them: wires, gates, a computer,
 and eventually a model you can check against a textbook.
 
-This repository is the first playable slice. You can fly a cube-sphere planet
-in creative mode, place and break real-property blocks, wire boolean circuits
-that actually run (including a 4-bit adder), and save the world to a portable
-file.
+This repository is a playable slice. You can fly a cube-sphere planet, place
+and break real-property blocks, wire boolean and analog circuits (including a
+4-bit adder), package that adder into a chip, smelt ore in survival, and save
+the world to a portable file. Distant terrain draws from a cached summary
+before the full chunks arrive.
 
 ![The globe](docs/screenshots/globe.png)
 
 ![Standing on the surface](docs/screenshots/surface.png)
 
 ![A stamped adder, wires crossing the shell](docs/screenshots/adder.png)
+
+![The limb, drawn from chunk summaries](docs/screenshots/horizon.png)
+
+![A workbench, a furnace, and a chip](docs/screenshots/workbench.png)
+
+![Survival, with real item counts](docs/screenshots/survival.png)
 
 The license is [CC0-1.0](LICENSE). Textures are generated in code. Nothing
 here is taken from Minecraft.
@@ -47,6 +54,7 @@ python -m magnum_opus --seed 1337
 python -m magnum_opus --flat                 # wrapping flat fallback
 python -m magnum_opus --time-scale 60        # 1 game minute per real second
 python -m magnum_opus --save saves/world.mop
+python -m magnum_opus --survival
 ```
 
 `--time-scale 1` (the default) is a real mean solar day: 86400 seconds, with
@@ -74,13 +82,14 @@ See [docs/cython.md](docs/cython.md).
 | Mouse | Look. The player's up axis is the local outward normal. |
 | W A S D | Move. In flight, W follows your look. |
 | Space / Shift | Radial out / radial in while flying |
-| Left mouse | Break |
+| Left mouse | Break. In survival, hold until the hardness timer finishes |
 | Right mouse | Place, or toggle a switch you are looking at |
 | 1–9, wheel | Hotbar slot |
 | Tab | Next creative page (terrain, ores, devices, gates) |
 | R | Flip a gate's side input |
 | F | Toggle fly / walk |
-| E | Open the MOM-8 terminal you are looking at, or the material notes |
+| E | Terminal, workbench, furnace, or the material notes, depending on what you look at |
+| G | Toggle survival and creative |
 | H | Show or hide the control reminder |
 | F5 / F9 | Save / load `saves/world.mop` |
 | F8 | Stamp a reference 4-bit adder |
@@ -88,7 +97,9 @@ See [docs/cython.md](docs/cython.md).
 | [ / ] | While looking at a resistor, divide or multiply its ohms by ten |
 | Escape | Close the terminal, unlock the mouse, then quit |
 
-Inside the terminal: type assembly (lowercase is fine), F3 assemble and load, F6 step, F7 run or stop, F4 reset, F1 the counter example, F2 the two-switch adder. Gamepad Y does what E does. While a program is running, F7 steps a short slice each frame so a lamp on the output can blink.
+Inside the terminal: type assembly (lowercase is fine), F3 assemble and load, F6 step, F7 run or stop, F4 reset, F1 the counter example, F2 the two-switch adder, F10 switch between the emulator and the chip CPU. Gamepad Y does what E does. While a program is running, F7 steps a short slice each frame so a lamp on the output can blink.
+
+On a workbench: F3 packages the verified adder chip, F6 the register, PC, and ALU, F7 writes `saves/chips.json`. On a furnace, E runs the next recipe you can pay for. See [docs/chips.md](docs/chips.md) and [docs/survival.md](docs/survival.md).
 
 Creative flight is the default: infinite blocks, instant break. Walk mode uses
 a 9.8 m/s² acceleration toward the planet (or downward on the flat map) and
@@ -143,11 +154,14 @@ reference, not a special block.
 
 Six faces of a cube, normalized onto a sphere, 128×128 columns each, 16 layers
 of 1 m. Sea level sits near a radius of 64 m, so the long way around is about
-400 m. Only chunks inside a 56 m view are generated and meshed, on a background
-thread, two uploads a frame. Walk away and the far meshes unload. The arrays
-stay in a cache until it fills. Blocks near face corners are a bit larger than
-blocks at face centres, and deeper layers are tangentially smaller, because
-the columns are radial.
+400 m. Full meshes load inside 12 m and unload past 20 m. Farther out, a
+cached summary of surface height and colour is drawn as 2×, 4×, and 8×
+blocks out to the horizon. The curvature hides the rest. Two worker threads
+build meshes; each frame uploads until a 4 ms budget is spent. The queue
+prefers what is near, in front of you, and along your velocity. Blocks near
+face corners are a bit larger than blocks at face centres, and deeper layers
+are tangentially smaller, because the columns are radial. Details are in
+[docs/lod.md](docs/lod.md).
 
 Layers, inside to outside: mantle rock (forsterite-like), crustal stone, ores,
 soil or sand, then a biome surface. Latitude is measured from the +Y axis.
@@ -164,10 +178,13 @@ climate function still has poles.
 ## Saves
 
 `saves/world.mop` is `MOP1` plus zlib-compressed JSON: seed, shape, clock, the
-cells you changed, and device payloads (terminal source, resistor ohms).
-Terrain is regenerated, so the file is small and shareable. Format 2 is
+cells you changed, device payloads, the survival flag, and item counts.
+Terrain is regenerated, so the file is small and shareable. Format 3 is
 current. A format-1 file from the first milestone still opens: it keeps that
-file's smaller planet and is marked migrated. Notes: [docs/save-format.md](docs/save-format.md).
+file's smaller planet and is marked migrated. Format 2 gains the survival
+fields. The chip library is a separate `saves/chips.json`. Chunk summaries
+live in `cache/lod/` and are not part of the shareable planet file.
+Notes: [docs/save-format.md](docs/save-format.md).
 
 ## The machine
 
@@ -176,8 +193,10 @@ file's smaller planet and is marked migrated. Notes: [docs/save-format.md](docs/
 Place a terminal, look at it, and press E. The six faces are ports: switches
 in, lamps out. F1 loads a counter that blinks the +U lamp. F2 adds the +U and
 -U switches and lights +V when the sum is not zero. The low nibble of ADD is
-the same operation as the gate adder; a full CPU made of those gates is still
-later. See [docs/isa.md](docs/isa.md).
+the same operation as the gate adder. F10 runs the same program on a chip CPU:
+the ALU, the accumulator, and the program counter are nested chips, checked
+against the emulator. Opcode decode and the 256-byte RAM are still a
+behavioral model. See [docs/isa.md](docs/isa.md) and [docs/chips.md](docs/chips.md).
 
 ## Layout
 
@@ -187,7 +206,9 @@ later. See [docs/isa.md](docs/isa.md).
 | `magnum_opus/coords.py`, `terrain.py`, `world.py` | Globe, climate, edits |
 | `magnum_opus/mesher.py`, `textures.py` | Chunk meshes, procedural 16×16 atlas |
 | `magnum_opus/circuits.py`, `adder.py` | Solver, compiler, ripple adder |
-| `magnum_opus/cpu.py` | MOM-8 |
+| `magnum_opus/cpu.py`, `chips.py` | MOM-8 emulator and the chip CPU |
+| `magnum_opus/crafting.py` | Survival tools and furnace recipes |
+| `magnum_opus/lod.py`, `stream.py` | Summaries, LOD meshes, the load queue |
 | `magnum_opus/savefile.py` | `.mop` codec |
 | `magnum_opus/app.py` | Ursina client. Tests do not import it |
 | `magnum_opus/flight.py`, `astronomy.py` | Look/movement and the sun, both headless |
@@ -209,35 +230,39 @@ stamp onto the globe), the ISA, and the save codec. It does not open a window.
 
 Pure Python, same machine, `python -m magnum_opus.bench`:
 
-| | Chunks meshed | Triangles | Time |
+| | Chunks meshed | Triangles or meshes | Time |
 | --- | --- | --- | --- |
-| Before: 32-wide globe, every chunk | 192 / 192 | 27k | 1.0 s |
-| After: 128-wide globe, 56 m view | 267 / 3072 | 37k | 2.0 s |
+| 32-wide globe, every chunk | 192 / 192 | 27k triangles | 1.03 s |
+| 128-wide globe, 56 m full view | 267 / 3072 | 37k triangles | 2.02 s |
+| LOD first view from 40 m up | 459 summary meshes | 1.34 MB of arrays | 1.19 s |
+| Slowest single summary mesh | | | 7.5 ms |
 
-Meshing the whole larger planet up front would be on the order of 20 s. The
-view is the 2.0 s of work above, built off the main thread and uploaded two
-chunks a frame (about 15 ms of upload and scene work at the measured per-chunk
-cost), so the first look fills in over a couple of seconds instead of a hitch.
-The 4-bit adder's 512 cases are still about 15 ms. A DC solve of a handful of
-nodes is well under a millisecond.
+The 2.02 s line is still the full-resolution view from the previous streaming
+pass. The LOD line is the same planet seen from altitude: 459 coarse chunks
+instead of a solid shell, 1.19 s the first time the summaries are generated,
+and a 7.5 ms worst chunk. Standing at sea level the full ring is a handful of
+chunks (the horizon is only about 15 m). Uploads are capped at 4 ms of frame
+time. The 4-bit adder's 512 cases are still about 15 ms. A DC solve of a
+handful of nodes is well under a millisecond.
 
 ## Limits of this milestone
 
-- Creative mode is the game. Survival inventory counts exist and are tested; there is no hunger, crafting, or smelting yet.
+- Survival has mining, tool tiers, real counts, and a furnace path from ore to a terminal. There is no hunger, breath, or heat.
 - Analog electricity is DC and switch-level. A MOSFET is on or off at a 1 V threshold, not a continuous curve. Wires that never touch a battery, resistor, or transistor stay boolean.
-- The planet is a teaching model of Earth's structure at a walkable radius, not a 6371 km body. The far side is not meshed until you go there.
+- The planet is a teaching model of Earth's structure at a walkable radius, not a 6371 km body. From the ground the geometric horizon is about 15 m, so the coarse LOD rings are a thin band until you gain altitude.
 - Water is an opaque voxel you can stand on and replace.
 - Trees are one wood block and one leaf block.
-- The terminal runs an emulator. Opcode decode, a register file, and a full 8-bit ALU made of placed gates are not built yet. The chip workbench (a finer grid inside a block) is not built yet. Multiplayer is still a design note.
+- The chip CPU's ALU, accumulator, and program counter are chips. Decode and the RAM are not a gate network yet, and a placed chip does not itself tick a program; the terminal does.
+- LOD skirts hide most cracks between rings. A full chunk and a coarse neighbour can still show a step where the grid sizes differ.
 - Cython is optional and was not required to produce the numbers above.
 - Gamepad code is in the client; no controller was attached during development here.
 - F8's adder is a long strip and crosses a face edge. The stamp searches for an origin where those cells do not land on top of each other. A very small flat map can refuse the stamp; place the gates yourself, or use the globe.
 
 ## Later
 
-[ROADMAP/To-do.md](ROADMAP/To-do.md) is the working list: survival, a sub-grid
-workbench, a voxel CPU that matches MOM-8, analog circuits, and peer-to-peer
-sync.
+[ROADMAP/To-do.md](ROADMAP/To-do.md) is the working list: hunger and heat, a
+gate-level control unit and memory, a continuous transistor curve, and
+peer-to-peer sync.
 
 Multiplayer, when it exists, is a shared log of block edits. No coin, no
 token, no fee. The sketch is [docs/multiplayer.md](docs/multiplayer.md).

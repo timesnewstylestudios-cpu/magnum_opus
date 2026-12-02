@@ -15,7 +15,7 @@ import json
 import zlib
 
 MAGIC = b"MOP1"
-CURRENT_FORMAT = 2
+CURRENT_FORMAT = 3
 
 
 class SaveError(ValueError):
@@ -23,12 +23,11 @@ class SaveError(ValueError):
 
 
 def migrate(state: dict) -> dict:
-    """Bring a format-1 save up to format 2 without dropping edits.
+    """Bring an older save up to format 3 without dropping edits.
 
-    Format 1 is the first milestone: same JSON shape, smaller default planet.
-    Format 2 adds device payloads (terminal source, resistor ohms) and records
-    the streaming radii. Old coordinates stay valid because a format-1 file
-    still names its own face size and inner radius.
+    Format 1 is the first milestone. Format 2 added device payloads. Format 3
+    adds the survival flag and item counts. A format-1 file still names its
+    own face size and inner radius, and ``migrated_from`` stays 1.
     """
     if not isinstance(state, dict):
         raise SaveError("save payload is not an object")
@@ -39,9 +38,18 @@ def migrate(state: dict) -> dict:
         state["migrated_from"] = 1
         state.setdefault("devices", [])
         state.setdefault("view_radius", None)
-    if state.get("format") != 2:
+    if state.get("format") == 2:
+        state = dict(state)
+        state["format"] = 3
+        state.setdefault("survival", False)
+        state.setdefault("counts", [])
+        state.setdefault("chips", [])
+    if state.get("format") != 3:
         raise SaveError(f"unsupported save format {state.get('format')}")
     state.setdefault("devices", [])
+    state.setdefault("survival", False)
+    state.setdefault("counts", [])
+    state.setdefault("chips", [])
     return state
 
 

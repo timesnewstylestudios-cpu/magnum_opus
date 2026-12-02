@@ -76,6 +76,8 @@ class World:
         self.sim_budget = int(sim_budget)
         self.time_s = 0.0
         self.time_scale = 1.0
+        self.survival = False
+        self.item_counts: dict[int, int] = {}
         self.edits: dict[tuple, int] = {}
         self.aux: dict[tuple, int] = {}
         self.device_data: dict[tuple, dict] = {}
@@ -188,11 +190,18 @@ class World:
                 self.aux[pos] = aux
             else:
                 self.aux.pop(pos, None)
+            kept = (M.RESISTOR, M.TERMINAL, M.FURNACE, M.WORKBENCH, M.CHIP)
             if mat == M.RESISTOR and pos not in self.device_data:
                 self.device_data[pos] = {"ohms": 1000.0}
             elif mat == M.TERMINAL and "source" not in self.device_data.get(pos, {}):
                 self.device_data[pos] = {"source": COUNTER_TO_LAMPS, "port_base": 0, "cursor": 0}
-            elif mat not in (M.RESISTOR, M.TERMINAL):
+            elif mat == M.FURNACE and pos not in self.device_data:
+                self.device_data[pos] = {"recipe": ""}
+            elif mat == M.WORKBENCH and pos not in self.device_data:
+                self.device_data[pos] = {"chip": ""}
+            elif mat == M.CHIP and "chip" not in self.device_data.get(pos, {}):
+                self.device_data[pos] = {"chip": "adder4"}
+            elif mat not in kept:
                 self.device_data.pop(pos, None)
         if mat == M.AIR:
             self.device_data.pop(pos, None)
@@ -446,10 +455,14 @@ class World:
             for key, value in data.items():
                 item[key] = value
             devices.append(item)
+        counts = [[mat, count] for mat, count in sorted(self.item_counts.items())]
         return {
-            "format": 2,
+            "format": 3,
             "view_radius": None,
             "devices": devices,
+            "survival": bool(self.survival),
+            "counts": counts,
+            "chips": [],
             "mode": self.mode,
             "seed": self.seed,
             "face_size": self.face_size,
@@ -466,8 +479,12 @@ class World:
         }
 
     def apply_state(self, state: dict) -> dict:
-        if state.get("format") not in (1, 2):
+        if state.get("format") not in (1, 2, 3):
             raise ValueError(f"unsupported save format {state.get('format')}")
+        self.survival = bool(state.get("survival", False))
+        self.item_counts = {}
+        for pair in state.get("counts", []):
+            self.item_counts[int(pair[0])] = int(pair[1])
         for key in ("mode", "seed", "face_size", "depth"):
             if state.get(key) != getattr(self, key):
                 raise ValueError(f"save {key}={state.get(key)} does not match this world ({getattr(self, key)})")

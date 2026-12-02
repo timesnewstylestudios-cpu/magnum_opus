@@ -20,9 +20,9 @@ from magnum_opus.config import (
     EYE_HEIGHT,
     FLY_SPEED,
     GRAVITY,
-    MESH_PER_FRAME,
     SAVE_DIR_NAME,
     SIM_TICK_HZ,
+    UPLOAD_BUDGET_S,
     WALK_SPEED,
 )
 from magnum_opus.coords import DIR_NAMES
@@ -30,7 +30,17 @@ from magnum_opus.flight import Flyer
 from magnum_opus.geom import add, dot, length, mul, normalize, sub
 from magnum_opus.input_map import GAMEPAD_BUTTONS, apply_deadzone, trigger_down
 from magnum_opus.inventory import Inventory
-from magnum_opus.materials import AIR, PALETTE_PAGES, PROBE, RESISTOR, SWITCH, TERMINAL, get_material
+from magnum_opus.materials import (
+    AIR,
+    FURNACE,
+    PALETTE_PAGES,
+    PROBE,
+    RESISTOR,
+    SWITCH,
+    TERMINAL,
+    WORKBENCH,
+    get_material,
+)
 from magnum_opus.programs import ADD_TWO_SWITCHES, COUNTER_TO_LAMPS
 from magnum_opus.stream import ChunkStreamer
 from magnum_opus.terminal import TerminalSession
@@ -46,6 +56,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--time-scale", type=float, default=DEFAULT_TIME_SCALE, help="1 is a real Earth day")
     parser.add_argument("--save", type=str, default="", help="load this .mop file on startup")
     parser.add_argument("--screenshot-dir", type=str, default="", help="render a few views and exit")
+    parser.add_argument("--survival", action="store_true", help="start in survival instead of creative")
     return parser.parse_args(argv)
 
 
@@ -134,6 +145,13 @@ class Client:
         self.terminal_session = None
         self.terminal_panel = None
         self.terminal_text = None
+        self.workbench_pos = None
+        self.smelt_cursor = 0
+        self.break_cell = None
+        self.break_t = 0.0
+        self._stream_pos = None
+        self.library = None
+        self.shot_caption = ""
 
     def bootstrap(self) -> None:
         self._load_world()
@@ -151,7 +169,7 @@ class Client:
         self.driver = self.Entity(ignore_paused=True)
         self.driver.update = self._update
         self.driver.input = self._input
-        self._say("Creative mode. H toggles help.")
+        self._say("Survival. G toggles creative. H toggles help." if self.world.survival else "Creative mode. G toggles survival. H toggles help.")
 
     def _load_world(self) -> None:
         if self.args.save:
@@ -165,6 +183,10 @@ class Client:
             self.world.time_scale = self.args.time_scale
             self._pending_player = None
         assert self.world is not None
+        if self.args.survival:
+            self.world.survival = True
+        self.inventory.creative = not self.world.survival
+        self.inventory.counts = dict(self.world.item_counts)
 
     def _build_texture(self) -> None:
         from panda3d.core import Filename, PNMImage, Texture
@@ -237,6 +259,19 @@ void main() {
 """,
         )
 
+    def _warm_plan(self, limit: int = 80) -> None:
+        """Build the priority list (full near, LOD far) on this thread."""
+        assert self.streamer is not None and self.flyer is not None and self.world is not None
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        forward = self.flyer.forward(up)
+        jobs = self.streamer.plan(self.flyer.pos, forward, (0.0, 0.0, 0.0))
+        take = jobs[:limit]
+        self.streamer.sync_build(take)
+        for key in take:
+            if key and key[0] == "lod" and self._full_covers(key):
+                continue
+            self._upload_cached(key)
+
     def _warm_view(self, xyz: tuple, limit: int = 80) -> None:
         """Mesh the nearest chunks on this thread so a view is not empty."""
         assert self.streamer is not None
@@ -260,6 +295,14 @@ void main() {
         entity = self.Entity(model=model, shader=self.shader, double_sided=True)
         entity.setTexture(self.atlas)
         self.chunks[key] = entity
+        if not key or key[0] != "lod":
+            stale = [
+                other
+                for other in list(self.chunks)
+                if other and other[0] == "lod" and len(key) == 4 and other[1] == key[0] and other[2] == key[1] and other[3] == key[2]
+            ]
+            for other in stale:
+                self.destroy(self.chunks.pop(other))
         self._push_light(entity)
 
     def _remesh(self, key: tuple) -> None:
@@ -272,6 +315,10 @@ void main() {
         )
         self.streamer.cache[key] = (vertices, normals, uvs, colors, indices)
         self.streamer.dirty.discard(key)
+        if len(key) == 4:
+            face, cu, cv, _cd = key
+            for level in (2, 4, 8):
+                self.streamer.invalidate(("lod", face, cu, cv, level))
         self._upload_cached(key)
 
     def _push_light(self, entity=None) -> None:
@@ -360,7 +407,7 @@ void main() {
             self.cooldown -= dt
         if self.message_t > 0:
             self.message_t -= dt
-        self._mouse_actions()
+        self._mouse_actions(dt)
 
     def _look(self, dt: float) -> None:
         assert self.flyer is not None and self.world is not None
@@ -443,25 +490,45 @@ void main() {
         for key in dirty:
             self._remesh(key)
 
-    def _stream(self, _dt: float) -> None:
-        assert self.streamer is not None and self.flyer is not None
+    def _stream(self, dt: float) -> None:
+        assert self.streamer is not None and self.flyer is not None and self.world is not None
+        import time
+
         xyz = self.flyer.pos
-        for key in self.streamer.desired(xyz):
+        prev = self._stream_pos if self._stream_pos is not None else xyz
+        self._stream_pos = xyz
+        scale = 1.0 / dt if dt > 1.0e-4 else 0.0
+        velocity = mul(sub(xyz, prev), scale)
+        up = self.world.up_at(xyz) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        forward = self.flyer.forward(up)
+        jobs = self.streamer.plan(xyz, forward, velocity)
+        index = 0
+        while index < len(jobs):
+            key = jobs[index]
             if key not in self.chunks:
-                self.streamer.request(key)
+                self.streamer.request(key, score=float(index))
+            index += 1
         for key in list(self.chunks):
-            if self.streamer.too_far(xyz, key):
+            if self.streamer.should_unload(xyz, key):
                 entity = self.chunks.pop(key)
                 self.destroy(entity)
-        uploaded = 0
-        while uploaded < MESH_PER_FRAME:
+        started = time.perf_counter()
+        while time.perf_counter() - started < UPLOAD_BUDGET_S:
             try:
                 key = self.streamer.ready.get_nowait()
             except Exception:
                 break
-            if not self.streamer.too_far(xyz, key):
+            if key[0] == "lod" and self._full_covers(key):
+                continue
+            if not self.streamer.should_unload(xyz, key):
                 self._upload_cached(key)
-            uploaded += 1
+
+    def _full_covers(self, lod_key: tuple) -> bool:
+        _tag, face, cu, cv, _level = lod_key
+        for key in self.chunks:
+            if key and key[0] != "lod" and key[0] == face and key[1] == cu and key[2] == cv:
+                return True
+        return False
 
     def _run_terminal(self) -> None:
         if self.terminal_session is None or self.terminal_pos is None or self.world is None:
@@ -474,6 +541,17 @@ void main() {
     def _open_context(self) -> None:
         assert self.world is not None
         hit = self._ray()
+        if hit is not None and self.world.get(hit[0]) == WORKBENCH:
+            if self.workbench_pos == hit[0]:
+                self.workbench_pos = None
+                self._say("Workbench closed")
+            else:
+                self.workbench_pos = hit[0]
+                self._say("Workbench open. F3 packages the adder chip.")
+            return
+        if hit is not None and self.world.get(hit[0]) == FURNACE:
+            self._smelt()
+            return
         if hit is not None and self.world.get(hit[0]) == TERMINAL:
             if self.terminal_pos == hit[0]:
                 self._close_terminal()
@@ -493,6 +571,8 @@ void main() {
         self.terminal_session = TerminalSession(source)
         self.terminal_session.cursor = int(data.get("cursor", len(source)))
         self.terminal_session.port_base = int(data.get("port_base", 0))
+        if data.get("backend") == "chip":
+            self.terminal_session.use_chip(self.library)
         self.mouse.locked = False
         self.encyclopedia = False
         if self.terminal_panel is None:
@@ -535,6 +615,7 @@ void main() {
             "source": self.terminal_session.source,
             "cursor": self.terminal_session.cursor,
             "port_base": self.terminal_session.port_base,
+            "backend": self.terminal_session.backend,
         }
 
     def _refresh_terminal_ui(self) -> None:
@@ -562,6 +643,12 @@ void main() {
             session.reset_cpu()
             self.world.terminal_masks[pos] = 0
             self._touch_terminal_lamps()
+        elif key == "f10":
+            if session.backend == "chip":
+                session.use_emulator()
+            else:
+                session.use_chip(self.library)
+            self._say(session.message)
         elif key == "f1":
             session.source = COUNTER_TO_LAMPS
             session.cursor = len(session.source)
@@ -644,23 +731,48 @@ void main() {
         except Exception:
             pass
 
+    def _bar(self) -> list[int]:
+        if self.world is not None and self.world.survival:
+            items = [mat for mat, count in self.inventory.counts.items() if count > 0]
+            items.sort()
+            return items[:9] if items else [AIR]
+        return PALETTE_PAGES[self.page % len(PALETTE_PAGES)]
+
     def _selected(self) -> int:
-        page = PALETTE_PAGES[self.page % len(PALETTE_PAGES)]
+        page = self._bar()
+        if not page:
+            return AIR
         return page[self.slot % len(page)]
+
+    def _tool(self) -> int:
+        mat = get_material(self._selected())
+        if mat.category == "tool" and mat.id != PROBE:
+            return mat.id
+        return 0
 
     def _hud(self) -> None:
         assert self.world is not None and self.flyer is not None
         mat = get_material(self._selected())
         hours, minutes, _seconds = clock_hms(self.world.time_s)
         facing = DIR_NAMES[self._facing_preview()]
+        mode_name = "survival" if self.world.survival else "creative"
+        stock = ""
+        if self.world.survival:
+            stock = f"  x{self.inventory.count(mat.id)}"
         lines = [
-            f"Magnum Opus  creative  {self.world.mode}  seed {self.world.seed}",
+            f"Magnum Opus  {mode_name}  {self.world.mode}  seed {self.world.seed}",
             f"day {day_of_year(self.world.time_s)}  {hours:02d}:{minutes:02d}  time x{self.world.time_scale:g}",
-            f"holding {mat.name}   facing {facing}   roll {self.roll}",
+            f"holding {mat.name}{stock}   facing {facing}   roll {self.roll}",
         ]
         if self.help_on:
-            lines.append("WASD fly  mouse look  LMB break  RMB place  1-9 bar  Tab page  E terminal or notes")
+            lines.append("WASD fly  mouse look  LMB break  RMB place  1-9 bar  Tab page  E use  G survival")
             lines.append("F fly  F5 save  F9 load  F8 adder  -/= time  [ ] resistor  probe shows V/I/P")
+        if self.workbench_pos is not None:
+            lines.append("Workbench: F3 package adder  F6 register, PC, ALU  F7 save chip library")
+        if self.shot_caption:
+            lines.append(self.shot_caption)
+        if self.world.survival and self.break_cell is not None and self.break_t > 0:
+            lines.append(f"mining {self.break_t:.1f}s")
         lines.append(f"sim {self.world.sim_level}")
         if self._selected() == PROBE:
             hit = self._ray()
@@ -677,7 +789,7 @@ void main() {
             )
             lines.append(mat.blurb)
         self.hud_text.text = "\n".join(lines)
-        page = PALETTE_PAGES[self.page % len(PALETTE_PAGES)]
+        page = self._bar()
         i = 0
         while i < 9:
             if i < len(page):
@@ -701,23 +813,23 @@ void main() {
             return 0
         return self.world.best_facing(cell, forward)
 
-    def _mouse_actions(self) -> None:
-        if self.cooldown > 0:
-            return
+    def _mouse_actions(self, dt: float) -> None:
         place = bool(self.held_keys["right mouse"])
         destroy = bool(self.held_keys["left mouse"])
         pad = self._gamepad()
         if pad is not None:
-            if trigger_down(pad["break_axis"]) and not self.trigger_prev["break"]:
+            if trigger_down(pad["break_axis"]):
                 destroy = True
             if trigger_down(pad["place_axis"]) and not self.trigger_prev["place"]:
                 place = True
             self.trigger_prev["break"] = trigger_down(pad["break_axis"])
             self.trigger_prev["place"] = trigger_down(pad["place_axis"])
         if destroy:
-            self._break()
-            self.cooldown = 0.12
-        elif place:
+            self._mine(dt)
+        else:
+            self.break_cell = None
+            self.break_t = 0.0
+        if place and self.cooldown <= 0:
             self._place()
             self.cooldown = 0.12
 
@@ -727,18 +839,38 @@ void main() {
         forward = self.flyer.forward(up)
         return self.world.raycast(self.flyer.pos, forward, max_dist=6.0, step_m=0.05)
 
-    def _break(self) -> None:
+    def _mine(self, dt: float) -> None:
         assert self.world is not None
+        from magnum_opus.crafting import break_seconds
+
         hit = self._ray()
         if hit is None:
+            self.break_cell = None
+            self.break_t = 0.0
             return
         cell, _prev = hit
         mat = self.world.get(cell)
         if mat == AIR:
             return
+        if not self.world.survival:
+            if self.cooldown > 0:
+                return
+            self.inventory.give(mat, 1)
+            self.world.set_block(cell, AIR)
+            self.lamp_cache.pop(cell, None)
+            self.cooldown = 0.12
+            return
+        if self.break_cell != cell:
+            self.break_cell = cell
+            self.break_t = 0.0
+        self.break_t += dt
+        if self.break_t < break_seconds(mat, self._tool(), True):
+            return
         self.inventory.give(mat, 1)
         self.world.set_block(cell, AIR)
         self.lamp_cache.pop(cell, None)
+        self.break_t = 0.0
+        self.break_cell = None
 
     def _place(self) -> None:
         assert self.world is not None and self.flyer is not None
@@ -756,6 +888,9 @@ void main() {
         if prev_mat != AIR and not get_material(prev_mat).replaceable:
             return
         mat = self._selected()
+        if get_material(mat).category == "tool":
+            self._say("That is a tool. It stays in the bar and changes break time.")
+            return
         if not self.inventory.can_place(mat):
             self._say("Empty hands. Survival has no stock yet.")
             return
@@ -794,6 +929,17 @@ void main() {
             self.flyer.flying = not self.flyer.flying
             self.flyer.vertical_speed = 0.0
             self._say("Flying" if self.flyer.flying else "Walking the surface")
+        elif key == "g":
+            assert self.world is not None
+            self.world.survival = not self.world.survival
+            self.inventory.creative = not self.world.survival
+            self._say("Survival" if self.world.survival else "Creative")
+        elif key == "f3" and self.workbench_pos is not None:
+            self._package_chips("adder")
+        elif key == "f6" and self.workbench_pos is not None:
+            self._package_chips("cpu")
+        elif key == "f7" and self.workbench_pos is not None:
+            self._save_library()
         elif key == "e":
             self._open_context()
         elif key == "h":
@@ -903,6 +1049,44 @@ void main() {
             "held": held,
         }
 
+    def _smelt(self) -> None:
+        from magnum_opus.crafting import RECIPES, can_perform, perform
+
+        smelts = [recipe for recipe in RECIPES if recipe.kind == "smelt"]
+        start = self.smelt_cursor % len(smelts)
+        offset = 0
+        while offset < len(smelts):
+            recipe = smelts[(start + offset) % len(smelts)]
+            if can_perform(self.inventory, recipe):
+                perform(self.inventory, recipe)
+                self.smelt_cursor = (start + offset + 1) % len(smelts)
+                self._say(f"{recipe.name}: {recipe.note}")
+                return
+            offset += 1
+        self._say("Furnace needs the ore and the coal listed in the recipe.")
+
+    def _package_chips(self, which: str) -> None:
+        from magnum_opus.chips import builtin_library
+
+        self.library = builtin_library()
+        assert self.world is not None and self.workbench_pos is not None
+        if which == "adder":
+            self.world.device_data.setdefault(self.workbench_pos, {})["chip"] = "adder4"
+            self._say("Packaged adder4 from four verified 1-bit adders, and alu8 from two of those.")
+        else:
+            self.world.device_data.setdefault(self.workbench_pos, {})["chip"] = "alu8"
+            self._say("Library holds register8, pc, ram256, and alu8. F10 in a terminal runs the chip CPU.")
+
+    def _save_library(self) -> None:
+        from magnum_opus.chips import builtin_library
+
+        library = self.library if self.library is not None else builtin_library()
+        folder = Path(SAVE_DIR_NAME)
+        folder.mkdir(exist_ok=True)
+        path = folder / "chips.json"
+        library.save(str(path))
+        self._say(f"Chip library saved to {path}")
+
     def _scale_time(self, factor: float) -> None:
         assert self.world is not None
         self.world.time_scale = max(1.0, min(self.world.time_scale * factor, 3600.0))
@@ -924,6 +1108,7 @@ void main() {
             "page": self.page,
             "roll": self.roll,
         }
+        self.world.item_counts = dict(self.inventory.counts)
         path.write_bytes(dumps(self.world.to_state(player)))
         self._say(f"Saved {path}")
 
@@ -943,6 +1128,8 @@ void main() {
         if self.streamer is not None:
             self.streamer.close()
         self.world, player = world_from_state(state)
+        self.inventory.creative = not self.world.survival
+        self.inventory.counts = dict(self.world.item_counts)
         for ent in list(self.chunks.values()):
             self.destroy(ent)
         self.chunks.clear()
@@ -999,12 +1186,13 @@ void main() {
         if self.frame == 3:
             self._pose_wide()
         elif self.frame == 5:
-            self._warm_view(self.flyer.pos, limit=100)
+            self._warm_plan(160)
             self._grab(folder / "globe.png")
         elif self.frame == 6:
             self._pose_surface()
         elif self.frame == 8:
-            self._warm_view(self.flyer.pos, limit=80)
+            self._warm_view(self.flyer.pos, limit=40)
+            self._warm_plan(80)
             self._grab(folder / "surface.png")
         elif self.frame == 9:
             self._stamp()
@@ -1013,11 +1201,27 @@ void main() {
         elif self.frame == 12:
             self._warm_view(self.flyer.pos, limit=40)
             self._grab(folder / "adder.png")
+        elif self.frame == 14:
+            self._pose_horizon()
+        elif self.frame == 17:
+            self._warm_plan(140)
+            self._grab(folder / "horizon.png")
+        elif self.frame == 18:
+            self._pose_workbench()
+        elif self.frame == 20:
+            self._warm_plan(48)
+            self._grab(folder / "workbench.png")
+        elif self.frame == 21:
+            self._pose_survival()
+        elif self.frame == 23:
+            self._warm_plan(48)
+            self._grab(folder / "survival.png")
             print(f"wrote screenshots in {folder}")
             self.application.quit()
         self._aim_camera()
         self._sky()
         self._push_light()
+        self._hud()
 
     def _pose_wide(self) -> None:
         assert self.flyer is not None
@@ -1038,6 +1242,70 @@ void main() {
         self.flyer.heading = heading
         # Look down the slope so the curve of the ground fills the frame.
         self.flyer.pitch = -0.72
+        self.shot_caption = ""
+
+    def _pose_horizon(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        eye, heading = self.world.spawn_pose()
+        up = normalize(eye)
+        # High enough that the limb is tens of metres out, pitched down to it.
+        # On this globe the horizon sits about 45° below the local horizontal.
+        self.flyer.pos = add(eye, mul(up, 18.0))
+        self.flyer.heading = heading
+        self.flyer.pitch = -0.85
+        self.flyer.flying = True
+        self.shot_caption = "Distance LOD. Coarser rings run out to the limb; full blocks load as you arrive."
+
+    def _pose_workbench(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        from magnum_opus.materials import CHIP
+
+        eye, heading = self.world.spawn_pose()
+        self.flyer.pos = eye
+        self.flyer.heading = heading
+        self.flyer.pitch = -0.65
+        self.flyer.flying = True
+        up = normalize(eye) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        hit = self.world.raycast(add(eye, mul(up, 0.3)), mul(up, -1.0), max_dist=8.0, step_m=0.05)
+        if hit is not None:
+            _solid, air = hit
+            if air is not None:
+                self.world.set_block(air, WORKBENCH)
+                self.workbench_pos = air
+                nxt = self.world.step(air, 0)
+                if nxt is not None:
+                    self.world.set_block(nxt, FURNACE)
+                side = self.world.step(air, 2)
+                if side is not None:
+                    self.world.set_block(side, CHIP)
+        self._flush_meshes()
+        self.shot_caption = "Chip workbench, furnace, and a packaged chip. F3 verifies and stores the adder."
+
+    def _pose_survival(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        from magnum_opus.materials import COAL, IRON_ORE, SAND, WOOD_PICK
+
+        self.world.survival = True
+        self.inventory.creative = False
+        self.inventory.counts = {}
+        self.inventory.give(IRON_ORE, 4)
+        self.inventory.give(COAL, 6)
+        self.inventory.give(SAND, 3)
+        self.inventory.give(WOOD_PICK, 1)
+        self.slot = 0
+        if self.workbench_pos is not None:
+            spot = self.world.step(self.workbench_pos, 1)
+            for mat in (IRON_ORE, COAL, SAND):
+                if spot is None:
+                    break
+                self.world.set_block(spot, mat)
+                spot = self.world.step(spot, 1)
+            self._flush_meshes()
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        self.flyer.pos = add(self.flyer.pos, mul(self.flyer.heading, -2.5))
+        self.flyer.pos = add(self.flyer.pos, mul(up, 1.2))
+        self.flyer.pitch = -0.55
+        self.shot_caption = "Survival. Counts are real. The furnace turns ore and coal into metal, sand into silicon."
 
     def _pose_adder(self) -> None:
         assert self.world is not None and self.flyer is not None

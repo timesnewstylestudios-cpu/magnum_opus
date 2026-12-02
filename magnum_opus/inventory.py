@@ -1,8 +1,7 @@
-"""Creative inventory, plus the survival counters it will later enforce.
+"""Inventory.
 
-Creative mode ignores counts. Survival (not the playable milestone) would
-decrement on place and increment on break. Breaking currently returns the
-same material: ores are not smelted yet.
+Creative mode ignores counts. Survival decrements on place and increments
+on break. Smelting spends those counts; see ``magnum_opus.crafting``.
 """
 
 from __future__ import annotations
