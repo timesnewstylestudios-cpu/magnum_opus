@@ -25,6 +25,8 @@ before the full chunks arrive.
 
 ![Chip CPU street. The bright lamp is a bit of the accumulator](docs/screenshots/cpu-board.png)
 
+![Resistor, capacitor, and the lamp the relaxation clock drives](docs/screenshots/rc-clock.png)
+
 ![The limb, drawn from chunk summaries](docs/screenshots/horizon.png)
 
 ![A workbench, a furnace, and a chip](docs/screenshots/workbench.png)
@@ -110,7 +112,7 @@ See [docs/cython.md](docs/cython.md).
 | F8 | Stamp a reference 4-bit adder |
 | F12 | Stamp the chip CPU as blocks, with eight lamps for the accumulator |
 | - / = | Slower / faster time |
-| [ / ] | While looking at a resistor, divide or multiply its ohms by ten |
+| [ / ] | While looking at a resistor or a capacitor, scale ohms or farads by ten |
 | Escape | Pause. Settings, save, or return to the title. Esc again resumes. Inside a terminal, Esc still closes the terminal |
 
 Inside the terminal: type assembly (lowercase is fine), F3 assemble and load, F6 step, F7 run or stop, F4 reset, F1 the counter example, F2 the two-switch adder, F10 switch between the emulator and the chip CPU, F11 lockstep. F12 stamps the chip street under your feet even while the terminal is open. After each step the eight lamps show the accumulator, low bit first, and the chips that opcode uses are drawn brighter. Gamepad Y does what E does. While a program is running, F7 steps a short slice each frame so a lamp on the output can blink.

@@ -90,6 +90,7 @@ def _icon(kind: str) -> bytearray:
         "furnace": (80, 50, 40),
         "workbench": (110, 80, 40),
         "chip": (30, 120, 80),
+        "capacitor": (50, 70, 120),
     }[kind]
     salt = {
         "wire": 1,
@@ -112,6 +113,7 @@ def _icon(kind: str) -> bytearray:
         "furnace": 18,
         "workbench": 19,
         "chip": 20,
+        "capacitor": 21,
     }[kind]
     buf = bytearray(TILE * TILE * 4)
     _fill(buf, base, salt, 12)
@@ -155,6 +157,9 @@ def _icon(kind: str) -> bytearray:
         _rect(buf, 12, 6, 13, 7, (200, 200, 180))
         _rect(buf, 6, 2, 7, 3, (200, 200, 180))
         _rect(buf, 6, 12, 7, 13, (200, 200, 180))
+    elif kind == "capacitor":
+        _rect(buf, 4, 3, 6, 12, (220, 220, 230))
+        _rect(buf, 9, 3, 11, 12, (220, 220, 230))
     else:
         # A small plus / cross so binary gates read as devices, colour tells them apart.
         _rect(buf, 3, 7, 12, 8, light)

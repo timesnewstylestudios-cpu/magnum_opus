@@ -93,6 +93,7 @@ WOOD_PICK = 47
 STONE_PICK = 48
 COPPER_PICK = 49
 IRON_PICK = 50
+CAPACITOR = 51
 
 MATERIALS: dict[int, Material] = {}
 
@@ -409,6 +410,17 @@ _add(_m(
     solid=False, opaque=False, replaceable=True, circuit="", rgb=(190, 190, 200),
     blurb="Mines quartz. That is the pick you want before reducing silica to silicon.",
 ))
+_add(_m(
+    id=CAPACITOR, key="capacitor", name="Capacitor", category="device", formula="Al / PET / Al",
+    density_kg_m3=2700, resistivity_ohm_m=1e14, melting_point_k=523, hardness_mohs=2.5,
+    solid=True, opaque=True, replaceable=False, circuit="capacitor", rgb=(70, 90, 140),
+    blurb=(
+        "A lumped 330 µF part between the facing faces. It is open at DC. "
+        "A 1 m cube of vacuum would be about 8.85 pF; this block is the marked value, "
+        "like the resistor's marked ohms. With a resistor on its axis it relaxes "
+        "between 1 V and 4 V on a 5 V rail and clocks whatever wire it touches."
+    ),
+))
 
 
 BY_KEY = {mat.key: mat for mat in MATERIALS.values()}
@@ -422,7 +434,7 @@ PALETTE_PAGES: list[list[int]] = [
     [ALUMINUM, SILICON, GLASS, WIRE, JUNCTION, POWER, SWITCH, LAMP, CLOCK],
     [GATE_NAND, GATE_AND, GATE_OR, GATE_NOT, GATE_XOR, TERMINAL, BATTERY, RESISTOR, NMOS],
     [PMOS, PROBE, FURNACE, WORKBENCH, CHIP, PHOSPHORUS, BORON, N_SILICON, P_SILICON],
-    [WOOD_PICK, STONE_PICK, COPPER_PICK, IRON_PICK],
+    [WOOD_PICK, STONE_PICK, COPPER_PICK, IRON_PICK, CAPACITOR],
 ]
 
 

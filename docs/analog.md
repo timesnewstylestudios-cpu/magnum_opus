@@ -47,7 +47,26 @@ so the NAND thresholds are unchanged.
 ## RC clock
 
 `step_rc` is the exact series-RC step. `run_rc_clock` charges a capacitor
-toward 5 V and discharges it toward 0 V, flipping at 4 V and 1 V. Each half
-period is `RC ln 4`. The DC solver is not involved: a capacitor is an open
-circuit at DC, and the oscillation is this transient loop. There is no
-capacitor block in the world yet.
+toward 5 V and discharges it toward 0 V, flipping at 4 V and 1 V. Each steady
+half period is `RC ln 4`. The first charge, from 0 V up to 4 V, is `RC ln 5`.
+The DC solver is not involved: a capacitor is an open circuit at DC, and the
+oscillation is this transient loop.
+
+The capacitor block is that part. Its marked value defaults to 330 µF, a
+common electrolytic, not the capacitance of the voxel. A parallel-plate
+1 m cube of vacuum is ε₀ A / d ≈ 8.85 pF, which would finish inside one
+simulation tick; the block stores the marked farads the way a resistor block
+stores marked ohms. `[` and `]` scale the farads by ten.
+
+Place a resistor on the capacitor's facing axis. The resistor's ohms and the
+capacitor's farads are R and C. The supply in the relaxation model is the
+same 5 V rail as the MOSFET model. While the capacitor is charging, the
+block drives the wires it touches the way a clock source does, and a lamp on
+that wire lights. The old clock block is unchanged: it still flips on its
+own period and does not read this voltage.
+
+With the defaults, 1 kΩ and 330 µF, the steady half period is about 0.457 s.
+The sim ticks at 10 Hz. If you turn the capacitor down to 1 µF, the half
+period is about 1.39 ms and one tick contains many rising edges. An open
+terminal wired to that clock steps once per rising edge, and at most four
+steps per tick, so a fast part does not spend the frame inside the chip net.

@@ -34,6 +34,7 @@ from magnum_opus.settings import load_settings, radii_for, save_settings
 from magnum_opus.inventory import Inventory
 from magnum_opus.materials import (
     AIR,
+    CAPACITOR,
     FURNACE,
     PALETTE_PAGES,
     PROBE,
@@ -744,7 +745,9 @@ void main() {
         step = 1.0 / SIM_TICK_HZ
         while self.sim_acc >= step:
             self.sim_acc -= step
+            self.world.tick_rc(step)
             self.world.circuit.tick()
+            self._clock_cpu()
         for pos, comp in self.world.circuit.components.items():
             if comp.kind != "lamp":
                 continue
@@ -752,6 +755,27 @@ void main() {
             if self.lamp_cache.get(pos) != lit:
                 self.lamp_cache[pos] = lit
                 self.world.dirty_chunks.add(self.world.chunk_key(pos))
+
+    def _clock_cpu(self) -> None:
+        """Each rising edge of an RC clock wired to the open terminal steps it.
+
+        A fast RC can emit more edges than a frame should spend on the chip
+        net. Four steps per tick is the cap; the rest are counted and named.
+        """
+        session = self.terminal_session
+        pos = self.terminal_pos
+        if session is None or pos is None or self.world is None:
+            return
+        edges = self.world.rc_edges_for(pos)
+        if edges <= 0:
+            return
+        take = edges if edges < 4 else 4
+        done = 0
+        while done < take and not session.machine().halted:
+            session.step_once(self.world, pos)
+            done += 1
+        if edges > take:
+            self._say(f"RC clock rose {edges} times this tick; the CPU took {done}. A larger capacitor slows it.")
 
     def _flush_meshes(self) -> None:
         assert self.world is not None
@@ -970,6 +994,18 @@ void main() {
                 f"probe  {volts or 0.0:.3f} V   {amps or 0.0:.4f} A   {power or 0.0:.4f} W"
                 f"   ({self.world.sim_level})"
             )
+        if self.world.get(pos) == CAPACITOR:
+            from magnum_opus.analog import rc_half_period, series_resistor_ohms
+
+            data = self.world.device_data.get(pos, {})
+            farad = float(data.get("farad", 330.0e-6))
+            volts = float(data.get("volts", 0.0))
+            phase = "charging" if data.get("charging", 1) else "discharging"
+            ohms = series_resistor_ohms(self.world, pos)
+            if ohms is None:
+                return f"capacitor  {farad * 1.0e6:.4g} µF  {volts:.2f} V  open, no series resistor"
+            half = rc_half_period(ohms, farad, 1.0, 4.0, 5.0)
+            return f"capacitor  {farad * 1.0e6:.4g} µF  {volts:.2f} V  {phase}  half {half * 1.0e3:.4g} ms"
         if self.world.circuit.components.get(pos) is not None:
             return "probe  digital block"
         return "probe  no circuit"
@@ -977,11 +1013,17 @@ void main() {
     def _tweak_resistor(self, factor: float) -> None:
         assert self.world is not None
         hit = self._ray()
-        if hit is None or self.world.get(hit[0]) != RESISTOR:
+        if hit is None:
             return
-        ohms = self.world.adjust_resistor(hit[0], factor)
-        if ohms is not None:
-            self._say(f"Resistor {ohms:g} ohm")
+        if self.world.get(hit[0]) == RESISTOR:
+            ohms = self.world.adjust_resistor(hit[0], factor)
+            if ohms is not None:
+                self._say(f"Resistor {ohms:g} ohm")
+            return
+        if self.world.get(hit[0]) == CAPACITOR:
+            farad = self.world.adjust_capacitor(hit[0], factor)
+            if farad is not None:
+                self._say(f"Capacitor {farad * 1.0e6:.4g} µF")
 
     def _sky(self) -> None:
         assert self.world is not None and self.flyer is not None
@@ -1041,7 +1083,7 @@ void main() {
         ]
         if self.help_on:
             lines.append("WASD fly  mouse look  LMB break  RMB place  1-9 bar  Tab page  E use  G survival")
-            lines.append("F fly  F5 save  F9 load  F8 adder  F12 CPU street  -/= time  [ ] resistor")
+            lines.append("F fly  F5 save  F9 load  F8 adder  F12 CPU street  -/= time  [ ] R or C")
         if self.workbench_pos is not None:
             lines.append("Workbench: F3 package adder  F6 register, PC, ALU  F7 save chip library")
         if self.shot_caption:
@@ -1630,6 +1672,14 @@ void main() {
             self._show_menu()
         elif self.frame == 32:
             self._write_menu_shot(folder / "settings.png")
+            self._hide_menu()
+            self.menu.screen = "play"
+            self.menu.stack = []
+            self._pose_rc_clock()
+        elif self.frame == 35:
+            self._flush_meshes()
+            self._warm_view(self.flyer.pos, limit=40)
+            self._grab(folder / "rc-clock.png")
             print(f"wrote screenshots in {folder}")
             self.application.quit()
         self._aim_camera()
@@ -1669,6 +1719,49 @@ void main() {
         self.flyer.pitch = -0.28
         self.flyer.flying = True
         self.shot_caption = "Distance LOD. Coarser rings run out to the limb; full blocks load as you arrive."
+
+    def _pose_rc_clock(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        from magnum_opus.materials import LAMP, WIRE
+
+        eye, _heading = self.world.spawn_pose()
+        up = normalize(eye) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        hit = self.world.raycast(add(eye, mul(up, 0.3)), mul(up, -1.0), max_dist=8.0, step_m=0.05)
+        if hit is None or hit[1] is None:
+            self.shot_caption = "RC clock (no ground under the spawn)."
+            return
+        origin = hit[1]
+        # The CPU street occupies the first rows at spawn. Step aside so this
+        # shot is the resistor, the capacitor, and its lamp.
+        count = 0
+        while count < 6:
+            nxt = self.world.step(origin, 2)
+            if nxt is None:
+                break
+            origin = nxt
+            count += 1
+        resistor = origin
+        cap = self.world.step(origin, 0)
+        wire = self.world.step(cap, 0) if cap is not None else None
+        lamp = self.world.step(wire, 0) if wire is not None else None
+        if cap is None or wire is None or lamp is None:
+            self.shot_caption = "RC clock ran off the face."
+            return
+        # Capacitor faces back at the resistor, so that axis is the series R.
+        self.world.set_block(resistor, RESISTOR, facing=0)
+        self.world.set_block(cap, CAPACITOR, facing=1)
+        self.world.set_block(wire, WIRE, facing=0)
+        self.world.set_block(lamp, LAMP)
+        back = self.world.step(resistor, 1)
+        if back is None:
+            back = resistor
+        center = self.world.cell_center(back)
+        end = self.world.cell_center(lamp)
+        self.flyer.pos = add(center, mul(up, 3.4))
+        self.flyer.heading = normalize(sub(end, center))
+        self.flyer.pitch = -0.55
+        self.flyer.flying = True
+        self.shot_caption = "330 µF and 1 kΩ. The lamp is the relaxation clock, high while charging."
 
     def _pose_cpu_board(self) -> None:
         assert self.world is not None and self.flyer is not None
