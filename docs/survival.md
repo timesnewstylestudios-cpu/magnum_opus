@@ -51,4 +51,17 @@ walk is:
 7. A chip, glass, and copper craft a terminal.
 
 Creative can still place every one of those blocks from the hotbar without
-paying the recipe. Hunger, breath, and heat are not in this slice.
+paying the recipe. Hunger is not a quest. The survival HUD shows the air
+temperature of the column you are in, body temperature, and how many hours
+the energy store has left.
+
+## Heat and the store
+
+Air temperature is 300 K on the equator at sea level and 255 K at the pole,
+minus 6.5 K per kilometre of height. A resting body oxidises fuel at 100 W
+while the store lasts. The store starts at 2 MJ, about 5.6 hours at that
+rate. Heat leaves the skin at 4 W/m²/K over 1.8 m², which balances 100 W
+when the body is about 14 K warmer than the air. In 23 °C air the body stays
+near 37 °C. In colder air it falls. An empty store drops the oxidation rate
+to 20 W. Nothing stops you playing, and nothing asks you to eat.
+

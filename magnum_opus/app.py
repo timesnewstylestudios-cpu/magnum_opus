@@ -152,6 +152,7 @@ class Client:
         self._stream_pos = None
         self.library = None
         self.shot_caption = ""
+        self.body = None
 
     def bootstrap(self) -> None:
         self._load_world()
@@ -187,6 +188,9 @@ class Client:
             self.world.survival = True
         self.inventory.creative = not self.world.survival
         self.inventory.counts = dict(self.world.item_counts)
+        from magnum_opus.physiology import Body
+
+        self.body = Body()
 
     def _build_texture(self) -> None:
         from panda3d.core import Filename, PNMImage, Texture
@@ -409,6 +413,8 @@ void main() {
         self._aim_camera()
         self._sim(dt)
         self._tick_furnaces(dt)
+        if self.world.survival and self.body is not None:
+            self.body.tick(dt, self._air_c())
         self._run_terminal()
         self._flush_meshes()
         self._stream(dt)
@@ -787,6 +793,11 @@ void main() {
             lines.append(self.shot_caption)
         if self.world.survival and self.break_cell is not None and self.break_t > 0:
             lines.append(f"mining {self.break_t:.1f}s")
+        if self.world.survival and self.body is not None:
+            lines.append(
+                f"air {self._air_c():.0f} C   body {self.body.temp_c:.1f} C   "
+                f"store {self.body.hours_left():.1f} h"
+            )
         lines.append(f"sim {self.world.sim_level}")
         if self._selected() == PROBE:
             hit = self._ray()
@@ -1168,6 +1179,22 @@ void main() {
         library.save(str(path))
         self._say(f"Chip library saved to {path}")
 
+    def _air_c(self) -> float:
+        """Air temperature in Celsius from latitude and height above the sea."""
+        from magnum_opus.terrain import air_temperature_k, latitude_deg
+
+        assert self.world is not None and self.flyer is not None
+        pos = self.flyer.pos
+        cell = self.world.world_to_cell(pos)
+        if cell is None:
+            lat = 0.0
+            alt = 0.0
+        else:
+            lat = latitude_deg(cell[0], cell[1], cell[2], self.world.face_size, self.world.mode)
+            sea = self.world.inner_radius + (self.world.sea_level + 1) * self.world.block_size
+            alt = length(pos) - sea
+        return air_temperature_k(lat, alt) - 273.15
+
     def _scale_time(self, factor: float) -> None:
         assert self.world is not None
         self.world.time_scale = max(1.0, min(self.world.time_scale * factor, 3600.0))
@@ -1189,6 +1216,9 @@ void main() {
             "page": self.page,
             "roll": self.roll,
         }
+        if self.body is not None:
+            player["energy_j"] = self.body.energy_j
+            player["body_c"] = self.body.temp_c
         self.world.item_counts = dict(self.inventory.counts)
         path.write_bytes(dumps(self.world.to_state(player)))
         self._say(f"Saved {path}")
@@ -1236,6 +1266,9 @@ void main() {
         self.slot = int(player.get("slot", self.slot))
         self.page = int(player.get("page", self.page))
         self.roll = int(player.get("roll", self.roll))
+        if self.body is not None and "energy_j" in player:
+            self.body.energy_j = float(player["energy_j"])
+            self.body.temp_c = float(player.get("body_c", self.body.temp_c))
 
     def _stamp(self) -> None:
         assert self.world is not None

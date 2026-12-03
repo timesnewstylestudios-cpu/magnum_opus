@@ -36,7 +36,7 @@ milestone is the top section. Later sections are not promises of order.
 ## Survival
 
 - [x] Break drops go into a finite inventory
-- [ ] Food, breath, heat, and injury as plain physical models, not a quest line
+- [ ] Breath and injury. Column air temperature, body heat, and a 100 W energy store are in. No death state and no required meal.
 - [x] Smelting and reduction: ore to metal, quartz and sand to silicon, doping to n-type and p-type
 - [x] Tools whose cost is material and whose speed follows hardness
 - [x] The furnace as a timed heat model: four seconds of fire per coal in the recipe
@@ -76,7 +76,7 @@ milestone is the top section. Later sections are not promises of order.
 
 - [x] Larger shell: 2048² faces, 1024 m sea radius, 1 m blocks, horizon about 60 m
 - [ ] Oceans you can swim in (water is translucent now; the voxel is still solid underfoot)
-- [ ] A climate that stores temperature per column, not only latitude
+- [ ] A climate that stores temperature per column, not only latitude. The air temperature used by the body is computed from latitude and height; it is not stored on the column yet.
 
 ## Multiplayer
 
