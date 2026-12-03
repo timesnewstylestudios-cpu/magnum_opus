@@ -16,9 +16,33 @@ ignores.
 To build the extensions:
 
 ```
-pip install cython
+python -m pip install ".[cython]"
 python setup_cython.py build_ext --inplace
 ```
+
+`".[cython]"` installs setuptools and Cython. Python 3.12 virtual environments
+ship neither, so `python setup_cython.py` used to die with
+`ModuleNotFoundError: No module named 'setuptools'` before it could say what
+to install. It now prints those two commands and exits. `accel` is the same
+pair of packages under the older extra name.
+
+### Windows
+
+1. Install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and select the workload "Desktop development with C++".
+2. From PowerShell or cmd, with the virtual environment activated:
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+python -m pip install ".[cython]"
+python setup_cython.py build_ext --inplace
+```
+
+The compiler step produces `.pyd` files next to the `.py` sources. Import
+prefers those. Delete them to return to pure Python. Linux CI runs this
+build after `pip install ".[cython]"` and then runs pytest against the
+compiled modules.
 
 Import then prefers the compiled module over the `.py` source. If you delete
 the extensions, the pure Python files are the implementation again. Tests and

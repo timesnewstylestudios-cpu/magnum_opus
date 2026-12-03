@@ -7,9 +7,15 @@ requires-python = ">=3.12"
 license = {text = "CC0-1.0"}
 dependencies = ["ursina", "pillow"]
 
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
 [project.optional-dependencies]
 dev = ["pytest"]
-accel = ["cython"]
+# Python 3.12 venvs do not ship setuptools. Both names install the same pair.
+accel = ["setuptools", "cython"]
+cython = ["setuptools", "cython"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
