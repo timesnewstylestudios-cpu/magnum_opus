@@ -909,6 +909,7 @@ class ChipCPU:
         self.z = 0
         self.c = 0
         self.halted = False
+        self.last_opcode = 0
         self.reg_state: dict = {"q": 0, "prev": 0}
         self.pc_state: dict = {"q": 0, "prev": 0}
         self.ram_state: dict = {"mem": self.mem, "prev": 0}
@@ -1029,6 +1030,7 @@ class ChipCPU:
             return False
         pc = self.pc_state.get("q", self.pc) & 255
         op = self.mem[pc]
+        self.last_opcode = op
         arg = self.mem[(pc + 1) & 255]
         ens, high = self._enables(op)
         # STA stores the accumulator as it stands. Other opcodes only read.

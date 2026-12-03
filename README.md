@@ -17,6 +17,8 @@ before the full chunks arrive.
 
 ![A stamped adder, wires crossing the shell](docs/screenshots/adder.png)
 
+![Chip CPU street. The bright lamp is a bit of the accumulator](docs/screenshots/cpu-board.png)
+
 ![The limb, drawn from chunk summaries](docs/screenshots/horizon.png)
 
 ![A workbench, a furnace, and a chip](docs/screenshots/workbench.png)
@@ -100,11 +102,12 @@ See [docs/cython.md](docs/cython.md).
 | H | Show or hide the control reminder |
 | F5 / F9 | Save / load `saves/world.mop` |
 | F8 | Stamp a reference 4-bit adder |
+| F12 | Stamp the chip CPU as blocks, with eight lamps for the accumulator |
 | - / = | Slower / faster time |
 | [ / ] | While looking at a resistor, divide or multiply its ohms by ten |
 | Escape | Close the terminal, unlock the mouse, then quit |
 
-Inside the terminal: type assembly (lowercase is fine), F3 assemble and load, F6 step, F7 run or stop, F4 reset, F1 the counter example, F2 the two-switch adder, F10 switch between the emulator and the chip CPU. Gamepad Y does what E does. While a program is running, F7 steps a short slice each frame so a lamp on the output can blink.
+Inside the terminal: type assembly (lowercase is fine), F3 assemble and load, F6 step, F7 run or stop, F4 reset, F1 the counter example, F2 the two-switch adder, F10 switch between the emulator and the chip CPU, F11 lockstep. F12 stamps the chip street under your feet even while the terminal is open. After each step the eight lamps show the accumulator, low bit first, and the chips that opcode uses are drawn brighter. Gamepad Y does what E does. While a program is running, F7 steps a short slice each frame so a lamp on the output can blink.
 
 On a workbench: F3 packages the verified adder chip, F6 the register, PC, and ALU, F7 writes `saves/chips.json`. On a furnace, E runs the next recipe you can pay for. See [docs/chips.md](docs/chips.md) and [docs/survival.md](docs/survival.md).
 

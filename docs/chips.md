@@ -80,9 +80,12 @@ One step evaluates about 6400 of those gates (the decoder, the read mux, and
 the selected byte, not every idle latch). On this machine that is about 400
 steps per second. `measure_chip_cpu` prints the number you should quote.
 
-## Still not a placed voxel net
+## Walkable street
 
-The chips are evaluated by the terminal. They are not 14 thousand gate blocks
-standing in the world with a bus you can walk along. Crafting the CPU spends
-one of each gate type plus a blank die. The recipe is the set of gate kinds,
-not one block per latch. A voxel-scale bus is still on the roadmap.
+F12 stamps the same chips into the world as blocks you can walk along:
+decoder, ALU, register, program counter, RAM, wires between them, and eight
+lamps. After each terminal step the lamps show the accumulator. Bit 0 is the
+low bit. Each chip stores `hot` when that opcode uses it. The lamps follow
+the machine lockstep already compares to the emulator. They are not a second
+computer, and they are not 14 thousand individual gate blocks. The survival
+recipe still spends one of each gate type plus a blank die.
