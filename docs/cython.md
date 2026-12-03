@@ -26,10 +26,18 @@ ship neither, so `python setup_cython.py` used to die with
 to install. It now prints those two commands and exits. `accel` is the same
 pair of packages under the older extra name.
 
-### Windows
+### Windows (supported): MSVC
 
-1. Install [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and select the workload "Desktop development with C++".
-2. From PowerShell or cmd, with the virtual environment activated:
+The supported Windows compiler is the
+[Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+workload "Desktop development with C++". setuptools finds `cl.exe` on its
+own. Do not pass `--compiler`.
+
+1. Install the Build Tools and select that workload.
+2. Open a normal PowerShell or cmd. If `cl` is not on `PATH`, open the
+   "x64 Native Tools Command Prompt" (or the Developer PowerShell) that the
+   installer adds, so the Visual Studio environment is set.
+3. With the virtual environment activated:
 
 ```bat
 py -3.12 -m venv .venv
@@ -42,7 +50,48 @@ python setup_cython.py build_ext --inplace
 The compiler step produces `.pyd` files next to the `.py` sources. Import
 prefers those. Delete them to return to pure Python. Linux CI runs this
 build after `pip install ".[cython]"` and then runs pytest against the
-compiled modules.
+compiled modules. That job uses gcc, not MSVC. The Windows compiler itself
+is not exercised in CI.
+
+### WSL2 and gcc
+
+A WSL2 distro builds the same way as Linux. The result is a Linux `.so`
+for the Python inside WSL. Windows `python.exe` does not load it.
+
+```bash
+sudo apt install python3.12-dev gcc
+python3 -m pip install ".[cython]"
+python3 setup_cython.py build_ext --inplace
+```
+
+### MinGW-w64 UCRT (unsupported)
+
+```bat
+python setup_cython.py build_ext --inplace --compiler=mingw32
+```
+
+`setup_cython.py` forwards `--compiler` to setuptools unchanged, either as
+`--compiler=mingw32` or as `--compiler mingw32`. `mingw32` is the name
+setuptools uses for 64-bit gcc as well. The script prints a warning and
+still builds. Any other name is rejected before Cython runs.
+
+This path is unsupported. It is not what CI runs, and it was not built on
+a Windows machine here. Known caveats:
+
+- Only an UCRT toolchain matches python.org's Universal CRT. That is MSYS2's
+  `ucrt64` environment, or a WinLibs UCRT build. MSYS2 `mingw64` / `mingw32`
+  (MSVCRT) and the old MinGW.org gcc link a different C runtime. The `.pyd`
+  then fails to link, or crashes on import.
+- Run the build from that UCRT shell so its `gcc` is first on `PATH`. Do not
+  mix it with a Developer Command Prompt that also exposes `cl`.
+- python.org does not ship `libpython312.a`. The mingw32 linker asks for
+  `-lpython312`. Generate an import library from `python312.dll` (`gendef`,
+  then `dlltool -d python312.def -l libpython312.a`) and put it where the
+  linker searches. Otherwise the link stops at `cannot find -lpython312`.
+- Some setuptools releases still pass `-mno-cygwin`, which current gcc
+  rejects. When the build stops there, use MSVC.
+- A `.pyd` from this toolchain is untested. If import fails, delete the
+  `.pyd` files and rebuild with MSVC.
 
 Import then prefers the compiled module over the `.py` source. If you delete
 the extensions, the pure Python files are the implementation again. Tests and

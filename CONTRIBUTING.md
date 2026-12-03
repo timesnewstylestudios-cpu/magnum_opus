@@ -54,9 +54,12 @@ python setup_cython.py build_ext --inplace
 ```
 
 That extra installs setuptools and Cython. A Python 3.12 venv has neither.
-Windows needs the Microsoft C++ Build Tools ("Desktop development with C++")
-before the build command. The same two lines work in PowerShell and cmd.
-See [docs/cython.md](docs/cython.md).
+On Windows the supported compiler is the Microsoft C++ Build Tools workload
+"Desktop development with C++". Leave `--compiler` off; setuptools selects
+MSVC. The same two lines work in PowerShell and cmd. WSL2 builds a Linux
+`.so` with gcc and does not help Windows `python.exe`. MinGW-w64 UCRT is an
+unsupported alternative: `python setup_cython.py build_ext --inplace --compiler=mingw32`
+from an MSYS2 `ucrt64` or WinLibs UCRT shell. See [docs/cython.md](docs/cython.md).
 
 Runtime dependencies are Ursina (which brings Panda3D) and Pillow.
 `requirements-dev.txt` adds pytest. There is no NumPy, no game engine asset
