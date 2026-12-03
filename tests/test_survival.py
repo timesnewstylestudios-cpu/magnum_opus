@@ -4,6 +4,10 @@ from magnum_opus.crafting import break_seconds, perform
 from magnum_opus.crafting import BY_NAME
 from magnum_opus.inventory import Inventory
 from magnum_opus.materials import (
+    GATE_AND,
+    GATE_NOT,
+    GATE_OR,
+    GATE_XOR,
     CHIP,
     COAL,
     COPPER,
@@ -88,5 +92,13 @@ def test_ore_to_computer_path():
     perform(inv, BY_NAME["terminal"])
     assert inv.count(CHIP) == 0
     assert inv.count(TERMINAL) == 1
+    inv.give(GATE_AND, 4)
+    inv.give(GATE_OR, 2)
+    inv.give(GATE_XOR, 2)
+    inv.give(GATE_NOT, 2)
+    inv.give(CHIP, 1)
+    perform(inv, BY_NAME["cpu"])
+    assert inv.count(CHIP) == 1
+    assert inv.count(GATE_AND) == 0
     assert inv.count(WOOD_PICK) == 1
     assert inv.count(RESISTOR) == 0

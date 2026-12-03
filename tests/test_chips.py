@@ -4,9 +4,12 @@ from magnum_opus.chips import (
     ChipCPU,
     Workbench,
     builtin_library,
+    cpu_resources,
     eval_chip,
     gate_adder_matches_chip,
     install_full_adder,
+    lockstep,
+    measure_chip_cpu,
     reference_register_trace,
 )
 from magnum_opus.cpu import CPU, assemble
@@ -123,3 +126,21 @@ def test_chip_cpu_matches_emulator_on_example_programs():
         chip.step()
     assert chip.a == emu.a == 0
     assert chip.out_ports[0] == 0
+
+
+def test_lockstep_decoder_and_ram_match_the_emulator():
+    assert lockstep(COUNTER_TO_LAMPS, steps=40) == []
+    assert lockstep(ADD_TWO_SWITCHES, steps=16, ports={0: 1, 1: 1}) == []
+    subtract = "LDI 5\nSTA 0x20\nLDI 2\nSUB 0x20\nJC low\nHLT\nlow:\nOUT 1\nHLT\n"
+    assert lockstep(subtract, steps=16) == []
+    resources = cpu_resources()
+    assert resources["ram"] > 10000
+    assert resources["decoder"] == 52
+    assert resources["total"] > resources["ram"]
+    measured = measure_chip_cpu(steps=40)
+    assert measured["steps_per_sec"] > 50
+    assert measured["gates_per_step"] > 1000
+    print(
+        f"chip cpu gates {int(measured['gates'])} evaluated/step {int(measured['gates_per_step'])} "
+        f"{measured['steps_per_sec']:.0f} steps/sec"
+    )
