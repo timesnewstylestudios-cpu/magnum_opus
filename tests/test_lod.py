@@ -75,14 +75,16 @@ def test_summary_disk_roundtrip_and_lod_mesh_has_a_skirt(tmp_path: Path):
     assert len(indices) > 6  # top plus skirts, more than one quad
 
 
-def test_plan_orders_near_full_chunks_before_lod_and_unloads_with_hysteresis():
+def test_plan_draws_far_lod_first_and_unloads_with_hysteresis():
     world = World(seed=4, face_size=32, depth=16, inner_radius=8.0)
     _w, _h, _rgba, tile_of, lamp = build_atlas()
     streamer = ChunkStreamer(world, tile_of, TILES_X, TILES_Y, lamp, background=False, cache_dir=None)
     eye, heading = world.spawn_pose()
     jobs = streamer.plan(eye, heading, (0.0, 0.0, 0.0))
     assert jobs
-    assert jobs[0][0] != "lod"
+    # Summaries are requested before full chunks so the limb is up first.
+    assert jobs[0][0] == "lod"
+    assert any(key[0] != "lod" for key in jobs)
     high = mul(normalize(eye), length(eye) + 50.0)
     jobs_high = streamer.plan(high, mul(normalize(high), -1.0), (0.0, 0.0, 0.0))
     assert any(key[0] == "lod" for key in jobs_high)

@@ -42,6 +42,7 @@ def test_gold_sits_deeper_than_coal():
     gold_d = []
     coal_d = []
     kwargs = _args()
+    step = max(4, FACE_SIZE // 32)
     face = 0
     while face < 6:
         u = 0
@@ -56,8 +57,8 @@ def test_gold_sits_deeper_than_coal():
                     elif column[d] == COAL:
                         coal_d.append(d)
                     d += 1
-                v += 4
-            u += 4
+                v += step
+            u += step
         face += 2
     assert gold_d and coal_d
     assert sum(gold_d) / len(gold_d) < sum(coal_d) / len(coal_d)
@@ -69,6 +70,7 @@ def test_poles_are_colder_than_the_equator():
     tropical = 0
     tropical_n = 0
     kwargs = _args()
+    step = max(2, FACE_SIZE // 64)
     face = 0
     while face < 6:
         u = 0
@@ -93,8 +95,8 @@ def test_poles_are_colder_than_the_equator():
                     tropical_n += 1
                     if surface in (GRASS, SAND):
                         tropical += 1
-                v += 2
-            u += 2
+                v += step
+            u += step
         face += 1
     assert polar_n > 0 and tropical_n > 0
     assert polar / polar_n > 0.8

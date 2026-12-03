@@ -11,6 +11,7 @@ and along the velocity.
 from __future__ import annotations
 
 import heapq
+import math
 import queue
 import threading
 from pathlib import Path
@@ -25,7 +26,7 @@ from magnum_opus.config import (
     UNLOAD_RADIUS,
     VIEW_RADIUS,
 )
-from magnum_opus.geom import length, sub
+from magnum_opus.geom import add, cross, length, mul, normalize, sub
 from magnum_opus.lod import (
     beyond_horizon,
     edit_stamp,
@@ -63,27 +64,78 @@ def chunk_center(world, key: tuple) -> tuple[float, float, float]:
     return world.cell_center((face, u, v, d))
 
 
+def _column_chunks(world, face: int, cu: int, cv: int, xyz, radius2: float, floor_d: int, found: dict) -> None:
+    cs = world.chunk_size
+    nu = (world.face_size + cs - 1) // cs
+    if cu < 0 or cv < 0 or cu >= nu or cv >= nu or face < 0 or face >= world.faces:
+        return
+    nd = (world.depth + cs - 1) // cs
+    cd = 0
+    while cd < nd:
+        if cd * cs + cs - 1 >= floor_d:
+            key = (face, cu, cv, cd)
+            if key not in found:
+                center = chunk_center(world, key)
+                delta = sub(center, xyz)
+                dist2 = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]
+                if dist2 <= radius2:
+                    found[key] = dist2
+        cd += 1
+
+
 def chunks_near(world, xyz: tuple[float, float, float], radius: float) -> list[tuple]:
-    """Chunk keys whose centre lies inside ``radius`` metres of ``xyz``."""
+    """Chunk keys whose centre lies inside ``radius`` metres of ``xyz``.
+
+    The search is a tangent disk pulled onto the shell, plus the neighbouring
+    column of each hit. It does not walk every chunk on the planet.
+    """
     radius2 = radius * radius
     cell = world.world_to_cell(xyz)
-    if cell is None:
-        floor_d = world.sea_level
-    else:
-        floor_d = cell[3] - 1
+    floor_d = world.sea_level if cell is None else cell[3] - 1
+    found: dict = {}
     cs = world.chunk_size
-    found: list[tuple[float, tuple]] = []
-    for key in world.iter_chunk_keys():
-        _face, _cu, _cv, cd = key
-        if cd * cs + cs - 1 < floor_d:
-            continue
-        center = chunk_center(world, key)
-        delta = sub(center, xyz)
-        dist2 = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]
-        if dist2 <= radius2:
-            found.append((dist2, key))
-    found.sort()
-    return [key for _dist, key in found]
+    step = float(cs) if cs > 1 else 1.0
+    if world.mode == "globe":
+        up = normalize(xyz) if length(xyz) > 1.0e-6 else (0.0, 1.0, 0.0)
+        helper = (1.0, 0.0, 0.0) if abs(up[0]) < 0.8 else (0.0, 1.0, 0.0)
+        right = normalize(cross(up, helper))
+        forward = normalize(cross(right, up))
+        surface = world.inner_radius + (world.sea_level + 0.5) * world.block_size
+        y = -radius
+        while y <= radius + 0.01:
+            x = -radius
+            while x <= radius + 0.01:
+                if x * x + y * y <= radius2:
+                    point = add(xyz, add(mul(right, x), mul(forward, y)))
+                    point = mul(normalize(point), surface)
+                    hit = world.world_to_cell(point)
+                    if hit is not None:
+                        face, u, v, _d = hit
+                        _column_chunks(world, face, u // cs, v // cs, xyz, radius2, floor_d, found)
+                x += step
+            y += step
+    else:
+        # Flat: the same disk in the XZ plane.
+        y = -radius
+        while y <= radius + 0.01:
+            x = -radius
+            while x <= radius + 0.01:
+                if x * x + y * y <= radius2:
+                    point = (xyz[0] + x, xyz[1], xyz[2] + y)
+                    hit = world.world_to_cell(point)
+                    if hit is not None:
+                        face, u, v, _d = hit
+                        _column_chunks(world, face, u // cs, v // cs, xyz, radius2, floor_d, found)
+                x += step
+            y += step
+    # One ring of neighbours, so a chunk the disk stepped over is still found.
+    seeds = list(found)
+    for face, cu, cv, _cd in seeds:
+        for du in (-1, 0, 1):
+            for dv in (-1, 0, 1):
+                _column_chunks(world, face, cu + du, cv + dv, xyz, radius2, floor_d, found)
+    ordered = sorted(found.items(), key=lambda item: item[1])
+    return [key for key, _dist in ordered]
 
 
 class ChunkStreamer:
@@ -258,38 +310,47 @@ class ChunkStreamer:
         forward: tuple[float, float, float] = (0.0, 0.0, 1.0),
         velocity: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> list[tuple]:
-        """Full chunks inside the near ring, then LOD keys out to the horizon."""
-        jobs: list[tuple[float, tuple]] = []
-        for key in chunks_near(self.world, xyz, FULL_LOAD_RADIUS):
+        """Far LOD first, so the limb appears before the full-resolution ring.
+
+        Full chunks stay inside the near ring and are requested after the
+        summaries. The search radius is the LOD ring, not the whole planet.
+        """
+        full: list[tuple[float, tuple]] = []
+        far: list[tuple[float, tuple]] = []
+        seen_columns: set[tuple] = set()
+        reach = LOD_LOAD_RADIUS
+        if self.world.mode == "globe":
+            surface = self.world.inner_radius + (self.world.sea_level + 1) * self.world.block_size
+            height = length(xyz) - surface
+            if height > 2.0:
+                # The geometric horizon moves out as you climb. Cap it so a
+                # frame does not try to summarise a hemisphere.
+                horizon = math.sqrt(max(0.0, 2.0 * surface * height + height * height))
+                reach = min(600.0, max(LOD_LOAD_RADIUS, horizon * 1.05))
+        for key in chunks_near(self.world, xyz, reach):
             center = chunk_center(self.world, key)
             dist = length(sub(center, xyz))
             if outside_frustum(xyz, center, forward, dist):
                 continue
-            jobs.append((priority_score(dist, xyz, center, forward, velocity), key))
-        cs = self.world.chunk_size
-        nu = (self.world.face_size + cs - 1) // cs
-        nv = (self.world.face_size + cs - 1) // cs
-        face = 0
-        while face < self.world.faces:
-            cv = 0
-            while cv < nv:
-                cu = 0
-                while cu < nu:
-                    u = min(self.world.face_size - 1, cu * cs + cs // 2)
-                    v = min(self.world.face_size - 1, cv * cs + cs // 2)
-                    d = min(self.world.depth - 1, self.world.sea_level)
-                    center = self.world.cell_center((face, u, v, d))
-                    dist = length(sub(center, xyz))
-                    if FULL_LOAD_RADIUS <= dist <= LOD_LOAD_RADIUS and not beyond_horizon(self.world, xyz, center):
-                        if not outside_frustum(xyz, center, forward, dist):
-                            level = lod_level_for(dist, FULL_LOAD_RADIUS)
-                            # Chunks are 8 wide, so an 8x ring is one quad.
-                            if level > cs:
-                                level = cs
-                            key = ("lod", face, cu, cv, level)
-                            jobs.append((priority_score(dist, xyz, center, forward, velocity) + 0.01, key))
-                    cu += 1
-                cv += 1
-            face += 1
-        jobs.sort()
-        return [key for _score, key in jobs]
+            if beyond_horizon(self.world, xyz, center):
+                continue
+            score = priority_score(dist, xyz, center, forward, velocity)
+            if dist < FULL_LOAD_RADIUS:
+                full.append((score, key))
+            face, cu, cv, _cd = key
+            column = (face, cu, cv)
+            if column in seen_columns:
+                continue
+            seen_columns.add(column)
+            if dist < FULL_LOAD_RADIUS:
+                # The near ring is full resolution. A summary would z-fight it.
+                continue
+            level = lod_level_for(dist, FULL_LOAD_RADIUS)
+            cs = self.world.chunk_size
+            if level > cs:
+                level = cs
+            far.append((dist, ("lod", face, cu, cv, level)))
+        # Farther summaries first, then the nearest full chunks.
+        far.sort(reverse=True)
+        full.sort()
+        return [key for _score, key in far] + [key for _score, key in full]

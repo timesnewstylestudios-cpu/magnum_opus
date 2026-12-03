@@ -88,7 +88,7 @@ A few invariants break the game quietly if you ignore them:
   `PALETTE_PAGES`. A page has at most 9 slots, and every non-empty circuit
   kind must appear on a page.
 - Face size on the globe is a power of two so the cube-face parameters stay
-  exact. The default is 128.
+  exact. The default is 2048, sea-level radius 1024 m.
 - Saves are `MOP1` plus zlib JSON. Current `format` is 3. Loading a format 1
   or 2 file migrates it and keeps that file's planet size and edits. A new
   field bumps the format and updates `savefile.migrate`, with a test that
@@ -157,7 +157,7 @@ obvious, and you do not have to redesign a solver.
 | Timed furnace. Heat a recipe over seconds of coal burn instead of finishing it on one keypress. Survival still spends the same inputs | Medium | Intermediate. A small state machine in `device_data`, a headless test that steps time. No new chemistry | Yes | `crafting.py`, `app.py` (the E key on a furnace), `world.py` device payloads |
 | Gamepad on real hardware. The mapping is tested as numbers. Walk, look, place, break, and the terminal key need a pass with a controller attached, then a note of what failed | Medium | Intermediate. Panda device polling, deadzones. You need the controller | Yes, if you have the hardware | `input_map.py`, `app.py` |
 | Store a temperature on each column, from latitude and the existing day and tilt, and show it. Do not yet melt blocks | Medium | Intermediate. The astronomy model is already headless. Keep terrain generation deterministic | No. It touches every column | `astronomy.py`, `terrain.py`, `tests/test_terrain.py` |
-| A larger shell that is still 1 m blocks at the face centre. Summaries have to appear before the full mesh, and old saves keep their old radius | Large | Advanced. Cube-sphere, streaming budgets, save migration | No | `config.py`, `coords.py`, `stream.py`, `lod.py`, `savefile.py` |
+| A larger shell that is still 1 m blocks at the face centre. Summaries have to appear before the full mesh, and old saves keep their old radius | Large | Done. Face 2048, sea radius 1024 m, far LOD first, old saves keep their own radius | No | `config.py`, `stream.py`, `lod.py` |
 | Gate-level decode and a memory built as chips, so the terminal's chip CPU is not a Python `step` plus a byte array. Same programs, same results as the emulator | Large | Done. Decoder, latches, and `ram256` are chips. F11 locksteps them. A walkable bus of those gates in the world is still open | No | `chips.py`, `docs/chips.md` |
 | A continuous MOSFET curve in place of the on/off channel, still falling back to the boolean solver when the net has no analog parts | Large | Advanced. The nodal solver, plus a simple device equation you can check against a DC operating point | No | `analog.py`, `docs/analog.md`, `tests/test_analog.py` |
 | Water you can see through, instead of an opaque cube | Large | Advanced. The mesher and the GLSL shader. Sorting or a second pass. Easy to break the depth of the rest of the shell | No | `mesher.py`, the shader in `app.py`, `materials.py` (`WATER`) |
@@ -190,13 +190,10 @@ Call it done when all of these are true:
    transistor → gate → chip → terminal chain still works with real counts.
    The new chips are craftable or packageable on the workbench from those
    materials. Creative mode still places anything and spends nothing.
-3. **A larger planet.** The default globe is bigger than today's roughly
-   400 m circumference. One block at a face centre is still 1 m. Face size
-   stays a power of two. From the air, chunk summaries draw out to the
-   horizon before the full-resolution ring finishes, and
-   `python -m magnum_opus.bench` shows time to that first view, the slowest
-   chunk, and the mesh bytes. Format 1, 2, and 3 saves still load, on the
-   planet size stored in the file.
+3. **A larger planet.** Done for the radius: face 2048, sea level 1024 m,
+   1 m blocks, standing horizon about 60 m, far summaries first. What remains
+   is whatever the next growth needs (a climate grid, oceans you can see
+   through). Old saves still load on the planet size stored in the file.
 4. **Cython, measured and optional.** `python -m magnum_opus.bench` prints a
    pure-Python column and, when the extensions from `setup_cython.py` are
    built, a second column. `python -m pytest` passes with the extensions
