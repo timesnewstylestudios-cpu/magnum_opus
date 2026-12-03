@@ -15,7 +15,7 @@ from pathlib import Path
 
 from magnum_opus import materials as M
 from magnum_opus.coords import cell_corner_directions
-from magnum_opus.geom import add, dot, length, mul, normalize, sub
+from magnum_opus.geom import add, cross, dot, length, mul, normalize, sub
 from magnum_opus.mesher import tile_uvs
 
 
@@ -55,9 +55,10 @@ def beyond_horizon(world, eye: tuple[float, float, float], center: tuple[float, 
         return False
     beta = angular_separation(eye, center)
     alpha = horizon_angle(surface, max(eye_r, surface + 0.05))
-    # A little past the geometric limb so a chunk that straddles it still draws,
-    # plus about one chunk of angle.
-    return beta > alpha * 1.08 + 0.08
+    # One chunk past the limb, so a cell that straddles the horizon still draws.
+    # A fixed angle would be tens of metres on a large globe and show as a dark lip.
+    chunk = (world.chunk_size / float(max(world.face_size, 1))) * 1.6
+    return beta > alpha + chunk
 
 
 def outside_frustum(
@@ -299,7 +300,9 @@ def _rect_corners(world, face: int, u: int, v: int, du: int, dv: int, radius: fl
 def _emit(vertices, normals, uvs, colors, indices, corners, uv, rgba) -> None:
     c0, c1, c2, c3 = corners
     base = len(vertices) // 3
-    normal = (0.0, 1.0, 0.0)
+    normal = cross(sub(c1, c0), sub(c2, c0))
+    if normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2] < 1.0e-12:
+        normal = (0.0, 1.0, 0.0)
     for corner in (c0, c1, c2, c3):
         vertices.append(corner[0])
         vertices.append(corner[1])
@@ -349,7 +352,10 @@ def mesh_heightfield(
     indices: list[int] = []
     u0 = cu * cs
     v0 = cv * cs
-    skirt = world.block_size * 0.65
+    # A short lip only on the chunk border. A skirt on every greedy quad
+    # stood up at the limb as a dark slab, because those walls used one
+    # normal for the whole planet.
+    skirt = world.block_size * 0.2
     for x, y, w, h, mat, level in quads:
         tile = tile_of.get(mat, 0)
         uv = tile_uvs(tile, tiles_x, tiles_y)
@@ -367,7 +373,18 @@ def mesh_heightfield(
             low = radius - skirt
         top = _rect_corners(world, face, uu, vv, du, dv, radius)
         _emit(vertices, normals, uvs, colors, indices, top, uv, rgba)
-        # Skirt: drop each edge toward the planet so a coarser neighbour cannot leave a slit.
+        # Border edges only: 0 is -V, 1 is +U, 2 is +V, 3 is -U.
+        border = []
+        if y == 0:
+            border.append(0)
+        if x + w == grid:
+            border.append(1)
+        if y + h == grid:
+            border.append(2)
+        if x == 0:
+            border.append(3)
+        if not border:
+            continue
         if world.mode == "globe":
             dropped = []
             for corner in top:
@@ -375,12 +392,11 @@ def mesh_heightfield(
                 dropped.append(mul(direction, low))
         else:
             dropped = [(c[0], low, c[2]) for c in top]
-        edge = 0
-        while edge < 4:
+        lip = (rgba[0] * 0.85, rgba[1] * 0.85, rgba[2] * 0.85, 1.0)
+        for edge in border:
             nxt = (edge + 1) % 4
             wall = (top[edge], top[nxt], dropped[nxt], dropped[edge])
-            _emit(vertices, normals, uvs, colors, indices, wall, uv, rgba)
-            edge += 1
+            _emit(vertices, normals, uvs, colors, indices, wall, uv, lip)
     return vertices, normals, uvs, colors, indices
 
 

@@ -11,8 +11,8 @@ come back from the cache.
 | Distance | What is drawn |
 | --- | --- |
 | Inside 12 m | Full chunk meshes. They unload past 20 m, so a ring does not thrash. |
-| Next band | Summary downsampled 2×, greedy-meshed |
-| Farther | 4×, then 8× (one quad per chunk once the factor reaches the chunk width) |
+| Next band | Summary downsampled 2×, greedy-meshed. These are requested after the far ring. |
+| Farther, out to the limb | 4×, then 8×. The far ring is built first so the horizon is up before the near chunks finish. |
 
 Each coarse rectangle grows a short skirt down the radial so a finer
 neighbour does not leave a slit. Full chunks are not greedy-merged: on the

@@ -13,19 +13,25 @@ from magnum_opus.coords import (
 from magnum_opus.geom import dot, length, sub
 
 
+def _grid(limit: int) -> list[int]:
+    """Borders plus a stride, so a larger face does not scan every cell."""
+    step = max(1, limit // 32)
+    values = list(range(0, limit, step))
+    if values[-1] != limit - 1:
+        values.append(limit - 1)
+    return values
+
+
 def test_cell_centers_roundtrip():
     face = 0
+    columns = _grid(FACE_SIZE)
     while face < 6:
-        u = 0
-        while u < FACE_SIZE:
-            v = 0
-            while v < FACE_SIZE:
+        for u in columns:
+            for v in columns:
                 s, t = cell_center_st(u, v, FACE_SIZE)
                 x, y, z = face_to_cube(face, s, t)
                 got = cube_to_cell(x, y, z, FACE_SIZE)
                 assert got == (face, u, v), (face, u, v, got)
-                v += 1
-            u += 1
         face += 1
 
 
@@ -38,12 +44,11 @@ def test_steps_are_symmetric_and_in_range():
     and wires need; the index is not always ``OPPOSITE[direction]``.
     """
     depth = SHELL_DEPTH
+    columns = _grid(FACE_SIZE)
     face = 0
     while face < 6:
-        u = 0
-        while u < FACE_SIZE:
-            v = 0
-            while v < FACE_SIZE:
+        for u in columns:
+            for v in columns:
                 for d in (0, depth // 2, depth - 1):
                     direction = 0
                     while direction < 6:
@@ -65,8 +70,6 @@ def test_steps_are_symmetric_and_in_range():
                             if nf == face:
                                 assert OPPOSITE[direction] in back_dirs
                         direction += 1
-                v += 1
-            u += 1
         face += 1
 
 
@@ -74,14 +77,12 @@ def test_edge_corners_weld():
     """The +U edge of a cell matches two corners of the neighbour across that edge."""
     mismatches = 0
     checked = 0
+    border = _grid(FACE_SIZE)
     face = 0
     while face < 6:
-        u = 0
-        while u < FACE_SIZE:
-            v = 0
-            while v < FACE_SIZE:
+        for u in border:
+            for v in border:
                 if u != FACE_SIZE - 1 and v != 0:
-                    v += 1
                     continue
                 pos = (face, u, v, 0)
                 nxt = step_globe(pos, 0, FACE_SIZE, SHELL_DEPTH)  # +U
@@ -93,8 +94,6 @@ def test_edge_corners_weld():
                     checked += 1
                     if best > 1e-6:
                         mismatches += 1
-                v += 1
-            u += 1
         face += 1
     assert checked > 0
     assert mismatches == 0

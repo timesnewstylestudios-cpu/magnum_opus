@@ -8,12 +8,13 @@ is small enough to walk. A true 6371 km Earth is not a voxel grid we can mesh.
 from __future__ import annotations
 
 # Cube-sphere: each face is FACE_SIZE x FACE_SIZE columns.
-# 128 keeps the cube-face parameters dyadic (exact in binary floating point).
-# Sea-level radius is about INNER_RADIUS + (SEA_LEVEL + 1) metres = 64 m,
-# so a block at the face centre is 1 m and the circumference is about 400 m.
-FACE_SIZE = 128
+# 2048 keeps the cube-face parameters dyadic (exact in binary floating point).
+# Sea-level radius is INNER_RADIUS + (SEA_LEVEL + 1) metres = 1024 m,
+# so a block at the face centre is 1 m. The ground horizon is about 60 m,
+# four times the old 64 m globe, and the circumference is about 6.4 km.
+FACE_SIZE = 2048
 SHELL_DEPTH = 16
-INNER_RADIUS = 55.0
+INNER_RADIUS = 1015.0
 BLOCK_SIZE = 1.0
 CHUNK_SIZE = 8
 
@@ -23,8 +24,10 @@ VIEW_RADIUS = 56.0
 UNLOAD_RADIUS = 84.0
 FULL_LOAD_RADIUS = 12.0
 FULL_UNLOAD_RADIUS = 20.0
-LOD_LOAD_RADIUS = 180.0
-LOD_UNLOAD_RADIUS = 210.0
+# Past the standing horizon (~60 m) so the coarse rings reach the limb,
+# with slack so a ring is not created and dropped in the same step.
+LOD_LOAD_RADIUS = 96.0
+LOD_UNLOAD_RADIUS = 128.0
 MESH_PER_FRAME = 2
 UPLOAD_BUDGET_S = 0.004
 MESH_WORKERS = 2

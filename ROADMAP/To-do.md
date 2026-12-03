@@ -74,7 +74,7 @@ milestone is the top section. Later sections are not promises of order.
 
 ## Planets
 
-- [ ] Larger shells without giving up the 1 m block
+- [x] Larger shell: 2048² faces, 1024 m sea radius, 1 m blocks, horizon about 60 m
 - [ ] Oceans that are not a solid voxel
 - [ ] A climate that stores temperature per column, not only latitude
 

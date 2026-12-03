@@ -265,7 +265,12 @@ void main() {
         up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
         forward = self.flyer.forward(up)
         jobs = self.streamer.plan(self.flyer.pos, forward, (0.0, 0.0, 0.0))
-        take = jobs[:limit]
+        # Far rings are first in the plan. A wide shot also needs the ground
+        # the camera is aimed at, which is the near end of that list.
+        if len(jobs) > limit:
+            take = jobs[:24] + jobs[-limit:]
+        else:
+            take = jobs[:limit]
         self.streamer.sync_build(take)
         for key in take:
             if key and key[0] == "lod" and self._full_covers(key):
@@ -1269,15 +1274,13 @@ void main() {
         self._hud()
 
     def _pose_wide(self) -> None:
-        assert self.flyer is not None
-        from magnum_opus.geom import reject
-
-        direction = normalize((1.1, 0.45, 0.9))
-        outer = self.world.inner_radius + self.world.depth * self.world.block_size
-        self.flyer.pos = mul(direction, outer + 40.0)
-        # Pitch near -90° looks from this perch straight back at the centre.
-        self.flyer.heading = normalize(reject((1.0, 0.0, 0.0), direction))
-        self.flyer.pitch = -1.45
+        assert self.world is not None and self.flyer is not None
+        eye, heading = self.world.spawn_pose()
+        up = normalize(eye)
+        # Same perch as the horizon shot, a little steeper so the ground fills the frame.
+        self.flyer.pos = add(eye, mul(up, 30.0))
+        self.flyer.heading = heading
+        self.flyer.pitch = -0.5
         self.flyer.flying = True
 
     def _pose_surface(self) -> None:
@@ -1293,11 +1296,11 @@ void main() {
         assert self.world is not None and self.flyer is not None
         eye, heading = self.world.spawn_pose()
         up = normalize(eye)
-        # High enough that the limb is tens of metres out, pitched down to it.
-        # On this globe the horizon sits about 45° below the local horizontal.
-        self.flyer.pos = add(eye, mul(up, 18.0))
+        # The limb of the 1024 m globe sits about 12° below the local horizontal
+        # from this height. A steeper pitch only shows the ground at your feet.
+        self.flyer.pos = add(eye, mul(up, 30.0))
         self.flyer.heading = heading
-        self.flyer.pitch = -0.85
+        self.flyer.pitch = -0.28
         self.flyer.flying = True
         self.shot_caption = "Distance LOD. Coarser rings run out to the limb; full blocks load as you arrive."
 

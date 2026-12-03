@@ -154,11 +154,11 @@ reference, not a special block.
 
 ## World
 
-Six faces of a cube, normalized onto a sphere, 128×128 columns each, 16 layers
-of 1 m. Sea level sits near a radius of 64 m, so the long way around is about
-400 m. Full meshes load inside 12 m and unload past 20 m. Farther out, a
-cached summary of surface height and colour is drawn as 2×, 4×, and 8×
-blocks out to the horizon. The curvature hides the rest. Two worker threads
+Six faces of a cube, normalized onto a sphere, 2048×2048 columns each, 16
+layers of 1 m. Sea level sits near a radius of 1024 m, so the long way around
+is about 6.4 km and the ground horizon is about 60 m. Full meshes load inside
+12 m and unload past 20 m. Farther out, a cached summary of surface height and
+colour is drawn as 2×, 4×, and 8× blocks, far rings first, out to the horizon. The curvature hides the rest. Two worker threads
 build meshes; each frame uploads until a 4 ms budget is spent. The queue
 prefers what is near, in front of you, and along your velocity. Blocks near
 face corners are a bit larger than blocks at face centres, and deeper layers
@@ -234,18 +234,16 @@ Pure Python, same machine, `python -m magnum_opus.bench`:
 
 | | Chunks meshed | Triangles or meshes | Time |
 | --- | --- | --- | --- |
-| 32-wide globe, every chunk | 192 / 192 | 27k triangles | 1.03 s |
-| 128-wide globe, 56 m full view | 267 / 3072 | 37k triangles | 2.02 s |
-| LOD first view from 40 m up | 459 summary meshes | 1.34 MB of arrays | 1.19 s |
-| Slowest single summary mesh | | | 7.5 ms |
+| Standing view, previous 64 m sea (face 128) | 18 jobs, farthest 23 m | 0.22 MB | 0.13 s |
+| Standing view, 1024 m sea (face 2048) | 160 jobs, farthest 79 m | 0.84 MB | 1.11 s |
+| Slowest chunk in that view | | | 14 ms |
 
-The 2.02 s line is still the full-resolution view from the previous streaming
-pass. The LOD line is the same planet seen from altitude: 459 coarse chunks
-instead of a solid shell, 1.19 s the first time the summaries are generated,
-and a 7.5 ms worst chunk. Standing at sea level the full ring is a handful of
-chunks (the horizon is only about 15 m). Uploads are capped at 4 ms of frame
-time. The 4-bit adder's 512 cases are still about 15 ms. A DC solve of a
-handful of nodes is well under a millisecond.
+The before line is the previous globe, sea radius 64 m, whose standing view
+reached 23 m. The after line is the current globe, sea radius 1024 m: the
+same stand reaches 79 m, which is the horizon plus one chunk. The geometric
+horizon from eye height is about 60 m, against about 15 m before. Uploads are
+capped at 4 ms of frame time. A 14 ms chunk is the worst build, on a worker,
+not on the upload. The 4-bit adder's 512 cases are still about 15 ms.
 
 ## Limits of this milestone
 
