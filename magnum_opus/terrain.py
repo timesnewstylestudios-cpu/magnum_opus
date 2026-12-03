@@ -137,3 +137,20 @@ def latitude_deg(face: int, u: int, v: int, face_size: int, mode: str) -> float:
     if mode == "globe":
         return abs(latitude_radians(face, u, v, face_size) * (180.0 / math.pi))
     return abs(((v + 0.5) / float(face_size) - 0.5) * 180.0)
+
+
+def air_temperature_k(lat_deg: float, altitude_m: float) -> float:
+    """Kelvin of the air at a column.
+
+    300 K on the equator at sea level, 255 K at the pole. The lapse rate is
+    the standard 6.5 K/km, which on this globe is a fraction of a degree
+    unless the player is far above the sea. No weather, no quest.
+    """
+    lat = abs(lat_deg)
+    if lat > 90.0:
+        lat = 90.0
+    polar = math.sin(lat * math.pi / 180.0) ** 2
+    lapse = 0.0065 * altitude_m
+    if lapse < 0.0:
+        lapse = 0.0
+    return 300.0 - 45.0 * polar - lapse
