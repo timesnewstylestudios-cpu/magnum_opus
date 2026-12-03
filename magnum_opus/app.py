@@ -649,6 +649,8 @@ void main() {
             else:
                 session.use_chip(self.library)
             self._say(session.message)
+        elif key == "f11":
+            self._lockstep_terminal()
         elif key == "f1":
             session.source = COUNTER_TO_LAMPS
             session.cursor = len(session.source)
@@ -936,6 +938,8 @@ void main() {
             self._say("Survival" if self.world.survival else "Creative")
         elif key == "f3" and self.workbench_pos is not None:
             self._package_chips("adder")
+        elif key == "f4" and self.workbench_pos is not None:
+            self._craft_next()
         elif key == "f6" and self.workbench_pos is not None:
             self._package_chips("cpu")
         elif key == "f7" and self.workbench_pos is not None:
@@ -1048,6 +1052,47 @@ void main() {
             "place_axis": max(0.0, axis("left_trigger")),
             "held": held,
         }
+
+    def _lockstep_terminal(self) -> None:
+        from magnum_opus.chips import lockstep, measure_chip_cpu
+
+        session = self.terminal_session
+        if session is None:
+            return
+        ports = {index: int(session.machine().in_ports[index]) for index in range(6)}
+        try:
+            errors = lockstep(session.source, steps=64, ports=ports)
+        except ValueError as exc:
+            self._say(str(exc))
+            session.message = str(exc)
+            return
+        if errors:
+            session.message = errors[0]
+            self._say(errors[0])
+            return
+        measured = measure_chip_cpu(steps=20)
+        session.message = (
+            f"lockstep matched  "
+            f"{measured['steps_per_sec']:.0f} steps/s  "
+            f"{int(measured['gates'])} gates"
+        )
+        self._say(session.message)
+
+    def _craft_next(self) -> None:
+        from magnum_opus.crafting import RECIPES, can_perform, perform
+
+        crafts = [recipe for recipe in RECIPES if recipe.kind == "craft"]
+        start = self.smelt_cursor % len(crafts)
+        offset = 0
+        while offset < len(crafts):
+            recipe = crafts[(start + offset) % len(crafts)]
+            if can_perform(self.inventory, recipe):
+                perform(self.inventory, recipe)
+                self.smelt_cursor = (start + offset + 1) % len(crafts)
+                self._say(f"{recipe.name}: {recipe.note}")
+                return
+            offset += 1
+        self._say("Workbench craft needs the gate blocks and a chip blank.")
 
     def _smelt(self) -> None:
         from magnum_opus.crafting import RECIPES, can_perform, perform

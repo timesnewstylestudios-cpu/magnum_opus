@@ -195,10 +195,10 @@ Notes: [docs/save-format.md](docs/save-format.md).
 Place a terminal, look at it, and press E. The six faces are ports: switches
 in, lamps out. F1 loads a counter that blinks the +U lamp. F2 adds the +U and
 -U switches and lights +V when the sum is not zero. The low nibble of ADD is
-the same operation as the gate adder. F10 runs the same program on a chip CPU:
-the ALU, the accumulator, and the program counter are nested chips, checked
-against the emulator. Opcode decode and the 256-byte RAM are still a
-behavioral model. See [docs/isa.md](docs/isa.md) and [docs/chips.md](docs/chips.md).
+the same operation as the gate adder. F10 runs the same program on a chip CPU. The decoder, the latches, and the
+256-byte RAM are chips built from the gate nets, and F11 checks that machine
+against the emulator after every step. See [docs/isa.md](docs/isa.md) and
+[docs/chips.md](docs/chips.md).
 
 ## Layout
 

@@ -48,7 +48,7 @@ milestone is the top section. Later sections are not promises of order.
 - [x] A switch-level MOSFET (threshold, R_on / R_off) you can place in the world
 - [ ] A continuous transistor curve instead of the on/off model
 - [x] Promote a verified sub-circuit into a chip (truth table or nested chips)
-- [ ] Opcode decode and the register file as chips, not as the Python step
+- [x] Opcode decode and the register file as chips, not as the Python step
 
 ## CPU and the in-game computer
 
@@ -57,8 +57,8 @@ milestone is the top section. Later sections are not promises of order.
 - [x] Low nibble of ADD checked against the gate-level ripple adder
 - [x] ALU, accumulator, and program counter as chips, driving the terminal
 - [ ] Clocked registers and a bus made of placed gates in the world
-- [ ] The rest of MOM-8 built from those gates (decode, register file)
-- [ ] Memory cells in the world, not only inside the ram chip
+- [x] The rest of MOM-8 built from those chips (decode, register file, 256-byte RAM of latches)
+- [ ] Memory cells placed as gate blocks in the world, not only inside the ram chip
 
 ## Analog electricity
 

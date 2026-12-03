@@ -136,7 +136,7 @@ lists of floats and a solver written in the module.
 | Ursina / Panda3D, input, gamepad | Intermediate | The engine is imported in one function. Entities, a GLSL 140 shader, mouse look on a moving up-axis. Gamepad axes go through a deadzone in pure Python; the client polls Panda devices. No controller was attached when this was written. | `app.py` (`main`, then the client), `flight.py`, `input_map.py`, `astronomy.py` |
 | Digital circuits and truth-table compilation | Advanced | Event queue, wired-OR, gate ports (output face, input behind, side input from roll). Graph reachability for nets. Acyclic clusters of at most 8 inputs, checked against one topological pass, then stored as a mask-to-bits table. | `circuits.py`, `adder.py`, `docs/circuits.md`, `tests/test_circuits.py`, `tests/test_adder.py` |
 | Analog DC and transistors | Advanced | Ohm's law, `R = ρ L / A` with the trace area in `config.py` (not a 1 m cube). Nodal analysis: Norton equivalents, Gaussian elimination up to 40 nodes, Gauss-Seidel above that. Switch-level MOSFET: `R_on` / `R_off` around the linear solve, threshold 1 V. Boolean gates stay off this path when no analog part is present. | `analog.py`, `docs/analog.md`, `tests/test_analog.py`, the resistivity fields in `materials.py` |
-| Chips, workbench, chip CPU | Advanced | Dataclasses, nesting (a chip's eval calls smaller chips), exhaustive truth tables versus a behavioral step checked against a second trace. The chip CPU's ALU, accumulator, and PC are chips. Decode and the 256-byte RAM are still ordinary Python. | `chips.py`, `docs/chips.md`, `terminal.py`, `tests/test_chips.py` |
+| Chips, workbench, chip CPU | Advanced | Dataclasses, nesting (a chip's eval calls smaller chips), exhaustive truth tables. The decoder is NOT and AND chips. The RAM is 2048 mux-latches plus an address decoder. `ChipCPU.step` masks a bus with those wires. F11 locksteps it against the emulator. | `chips.py`, `docs/chips.md`, `terminal.py`, `tests/test_chips.py` |
 | MOM-8 ISA, assembler, emulator | Intermediate | Byte arrays, two-byte instructions, flags Z and C, a two-pass assembler (labels, `;` comments, `int(text, 0)`). Comparing two machines step by step. | `cpu.py`, `programs.py`, `docs/isa.md`, `tests/test_cpu.py`, `tests/test_terminal.py` |
 | Survival, materials, chemistry | Intermediate for recipes and tools. Beginner for a new blurb or a hardness note. | Dataclasses, integer counts, hardness / tool speed. Real reactions in miniature: carbon reduces an oxide, `SiO2 + 2C → Si + 2CO`, phosphorus donors, boron acceptors. Not a process simulator. | `materials.py`, `crafting.py`, `inventory.py`, `docs/survival.md`, `tests/test_survival.py`, `tests/test_materials.py` |
 | Saves and format migration | Intermediate | `zlib`, JSON, a 4-byte magic header, versioned `migrate()`. Old files must keep their planet and their edits. Tests build a raw older blob rather than trusting `dumps`. | `savefile.py`, `world.py` (`to_state`, `apply_state`), `docs/save-format.md`, `tests/test_save_world.py` |
@@ -158,7 +158,7 @@ obvious, and you do not have to redesign a solver.
 | Gamepad on real hardware. The mapping is tested as numbers. Walk, look, place, break, and the terminal key need a pass with a controller attached, then a note of what failed | Medium | Intermediate. Panda device polling, deadzones. You need the controller | Yes, if you have the hardware | `input_map.py`, `app.py` |
 | Store a temperature on each column, from latitude and the existing day and tilt, and show it. Do not yet melt blocks | Medium | Intermediate. The astronomy model is already headless. Keep terrain generation deterministic | No. It touches every column | `astronomy.py`, `terrain.py`, `tests/test_terrain.py` |
 | A larger shell that is still 1 m blocks at the face centre. Summaries have to appear before the full mesh, and old saves keep their old radius | Large | Advanced. Cube-sphere, streaming budgets, save migration | No | `config.py`, `coords.py`, `stream.py`, `lod.py`, `savefile.py` |
-| Gate-level decode and a memory built as chips, so the terminal's chip CPU is not a Python `step` plus a byte array. Same programs, same results as the emulator | Large | Advanced Python and digital logic. Truth tables, nesting, sequential chips | No | `chips.py`, `cpu.py`, `docs/isa.md`, `docs/chips.md` |
+| Gate-level decode and a memory built as chips, so the terminal's chip CPU is not a Python `step` plus a byte array. Same programs, same results as the emulator | Large | Done. Decoder, latches, and `ram256` are chips. F11 locksteps them. A walkable bus of those gates in the world is still open | No | `chips.py`, `docs/chips.md` |
 | A continuous MOSFET curve in place of the on/off channel, still falling back to the boolean solver when the net has no analog parts | Large | Advanced. The nodal solver, plus a simple device equation you can check against a DC operating point | No | `analog.py`, `docs/analog.md`, `tests/test_analog.py` |
 | Water you can see through, instead of an opaque cube | Large | Advanced. The mesher and the GLSL shader. Sorting or a second pass. Easy to break the depth of the rest of the shell | No | `mesher.py`, the shader in `app.py`, `materials.py` (`WATER`) |
 | Measure a Cython build of the hot modules against pure Python with `python -m magnum_opus.bench`, and record the numbers. The extension stays optional | Medium | Advanced if you change the loops. Intermediate if you only build what `setup_cython.py` already lists and write the numbers down | The measurement write-up is a good first issue. Rewriting a loop is not | `setup_cython.py`, `bench.py`, `docs/cython.md` |
@@ -180,14 +180,12 @@ plus a **measured Cython pass that is still optional**.
 
 Call it done when all of these are true:
 
-1. **The machine.** A defined MOM-8 subset runs on chips for the ALU, the
-   accumulator, the program counter, opcode decode, and memory. Decode is
-   not the `if op ==` ladder in `ChipCPU.step`. Memory is not a bare
-   `bytearray` hidden behind a chip-shaped clock. The same example programs
-   that `tests/test_chips.py` already compares still match the emulator in
-   `cpu.py`, including A, PC, Z, C, the output ports, and the bytes they
-   write. A placed terminal can select that machine the way F10 selects the
-   chip CPU today.
+1. **The machine.** Done in the gate-CPU change: a MOM-8 subset runs on
+   chips for the ALU, the accumulator, the program counter, opcode decode,
+   and a 256-byte RAM of latches. `tests/test_chips.py` locksteps it against
+   the emulator. What remains for this bullet is placing that net as blocks
+   you can walk around, which is still open. A placed terminal already
+   selects the chip machine with F10, and F11 runs the comparison.
 2. **Survival can reach it.** The existing ore → metal → silicon → dopant →
    transistor → gate → chip → terminal chain still works with real counts.
    The new chips are craftable or packageable on the workbench from those

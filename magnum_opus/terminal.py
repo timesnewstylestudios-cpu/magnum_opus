@@ -156,7 +156,7 @@ class TerminalSession:
         ports_out = " ".join(f"{cpu.out_ports[i]}" for i in range(6))
         ports_in = " ".join(f"{cpu.in_ports[i]}" for i in range(6))
         mem = " ".join(f"{cpu.mem[0xE0 + i]:02X}" for i in range(8))
-        help_line = "F3 assemble  F6 step  F7 run  F4 reset  F10 chip/emulator  Esc close"
+        help_line = "F3 assemble  F6 step  F7 run  F4 reset  F10 chip/emulator  F11 lockstep  Esc close"
         note = self.message
         return "\n".join(
             [

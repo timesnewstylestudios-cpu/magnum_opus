@@ -56,10 +56,33 @@ The test `test_chip_cpu_matches_emulator_on_example_programs` steps the
 counter, the two-switch add, and a JZ skip on both machines and compares A,
 PC, flags, outputs, and memory.
 
-## What is not a gate network yet
+## Decoder and RAM
 
-Decode is still the Python `step`. `ram256` is a byte array with a chip-shaped
-clock, not 256 registers of gates. A control unit, an instruction register,
-and a gate-level memory are the remaining build. The terminal's chip backend
-is the machine those parts will replace one block at a time; the ALU, the
-accumulator, and the PC are already the chips.
+`decode4` is 4 NOT chips and 48 AND chips: one AND-tree per opcode, so the
+output is one-hot. A high nibble other than zero forces halt, which is the
+emulator's rule for an unknown byte.
+
+`bit_latch` is four gates on the workbench grid: `qn = (en AND d) OR ((NOT en) AND q)`.
+All 8 rows were read back from that net before the truth table was stored.
+
+`ram256` is 2048 of those latches (256 bytes), an 8-bit decoder of the same
+kind, and an OR-mux on the read port. A write clocks only the selected byte.
+The accumulator and the program counter are eight latches each. The PC adds 2
+through `alu8`.
+
+`ChipCPU.step` does not branch on the opcode. It evaluates every datapath
+result, masks each one with its decoder wire, and ORs them onto the bus.
+F11 runs that machine and the emulator from the same program and compares A,
+PC, Z, C, memory, and the output ports after every step.
+
+The structural gate count is about 14 thousand, almost all of it the RAM.
+One step evaluates about 6400 of those gates (the decoder, the read mux, and
+the selected byte, not every idle latch). On this machine that is about 400
+steps per second. `measure_chip_cpu` prints the number you should quote.
+
+## Still not a placed voxel net
+
+The chips are evaluated by the terminal. They are not 14 thousand gate blocks
+standing in the world with a bus you can walk along. Crafting the CPU spends
+one of each gate type plus a blank die. The recipe is the set of gate kinds,
+not one block per latch. A voxel-scale bus is still on the roadmap.

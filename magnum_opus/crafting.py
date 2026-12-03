@@ -156,6 +156,14 @@ RECIPES: tuple[Recipe, ...] = (
        "A blank die. The workbench writes a verified design onto it."),
     _r("terminal", "craft", ((CHIP, 1), (GLASS, 1), (COPPER, 2)), TERMINAL, 1,
        "Glass, copper, and a chip: the computer you can type MOM-8 into."),
+    _r(
+        "cpu",
+        "craft",
+        ((GATE_AND, 4), (GATE_OR, 2), (GATE_XOR, 2), (GATE_NOT, 2), (CHIP, 1)),
+        CHIP,
+        1,
+        "The MOM-8 die. Decoder, ALU, latches, and the 256-byte RAM are the packaged gate chips. These blocks are the gate types on that die plus the blank substrate, not one block per latch.",
+    ),
 )
 
 BY_NAME = {recipe.name: recipe for recipe in RECIPES}

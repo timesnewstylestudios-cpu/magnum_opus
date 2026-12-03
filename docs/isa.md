@@ -74,10 +74,8 @@ datapath made of blocks:
 5. The terminal's six faces are the IN and OUT ports. They already move bytes
    between the emulator and switches and lamps.
 
-The terminal can also run a chip CPU (F10). Its 8-bit ALU is two nested
-4-bit adder chips, each of those four 1-bit adders taken from the routed
-gate net. The accumulator is a verified register chip and the program
-counter adds 2 through the ALU. AND, OR, XOR, and NOT are eight copies of
-the 1-bit gate chips. RAM and opcode decode are still the behavioral model
-in the list above. The chip machine matches the emulator on the example
-programs. See `docs/chips.md`.
+The terminal can also run a chip CPU (F10). Decode is a one-hot tree of NOT
+and AND chips. The accumulator, the program counter, and each bit of the
+256-byte RAM are mux latches checked against a four-gate net. The ALU is
+nested adder chips. F11 runs that machine and the emulator on the same
+program and compares them after every step. See `docs/chips.md`.
