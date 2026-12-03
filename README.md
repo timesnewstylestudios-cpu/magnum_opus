@@ -62,8 +62,21 @@ only from the command line if you want the clock slower than real time.
 Hot loops (noise, terrain, meshing, the circuit solver) are typed, straight-line
 Python. Cython can compile those same files. The game does not need it.
 
+A fresh Python 3.12 virtual environment does not include setuptools. Install
+the optional extra, then build. On Windows the supported compiler is the
+Microsoft C++ Build Tools workload "Desktop development with C++", with no
+`--compiler` flag. WSL2 (a Linux `.so` only) and MinGW-w64 UCRT
+(`--compiler=mingw32`, unsupported) are in the Cython doc.
+
 ```bash
-pip install cython
+python -m pip install ".[cython]"
+python setup_cython.py build_ext --inplace
+```
+
+Windows, from PowerShell or cmd, after activating the venv:
+
+```bat
+python -m pip install ".[cython]"
 python setup_cython.py build_ext --inplace
 ```
 

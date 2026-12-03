@@ -49,11 +49,17 @@ xvfb-run -a python3 -m magnum_opus --screenshot-dir docs/screenshots --seed 1337
 Cython is optional. The game and the tests run on pure Python if you skip it.
 
 ```bash
-pip install cython
+python -m pip install ".[cython]"
 python setup_cython.py build_ext --inplace
 ```
 
-See [docs/cython.md](docs/cython.md).
+That extra installs setuptools and Cython. A Python 3.12 venv has neither.
+On Windows the supported compiler is the Microsoft C++ Build Tools workload
+"Desktop development with C++". Leave `--compiler` off; setuptools selects
+MSVC. The same two lines work in PowerShell and cmd. WSL2 builds a Linux
+`.so` with gcc and does not help Windows `python.exe`. MinGW-w64 UCRT is an
+unsupported alternative: `python setup_cython.py build_ext --inplace --compiler=mingw32`
+from an MSYS2 `ucrt64` or WinLibs UCRT shell. See [docs/cython.md](docs/cython.md).
 
 Runtime dependencies are Ursina (which brings Panda3D) and Pillow.
 `requirements-dev.txt` adds pytest. There is no NumPy, no game engine asset

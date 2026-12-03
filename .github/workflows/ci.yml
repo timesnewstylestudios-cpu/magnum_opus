@@ -18,3 +18,23 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Headless unit tests
         run: python -m pytest
+
+  cython:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the game and the optional compiler extra
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ".[cython]"
+      - name: Build extensions in place
+        run: python setup_cython.py build_ext --inplace
+      - name: Tests import the compiled modules
+        run: |
+          pip install -r requirements-dev.txt
+          python -c "import magnum_opus.mesher as m; assert m.__file__.endswith('.so'), m.__file__"
+          python -m pytest
