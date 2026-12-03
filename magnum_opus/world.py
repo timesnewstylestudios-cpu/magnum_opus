@@ -82,6 +82,7 @@ class World:
         self.aux: dict[tuple, int] = {}
         self.device_data: dict[tuple, dict] = {}
         self.terminal_masks: dict[tuple, int] = {}
+        self.cpu_lamps: dict[tuple, bool] = {}
         self._columns: dict[tuple, list[int]] = {}
         self.dirty_chunks: set[tuple] = set()
         self.circuit = CircuitSim(self.step)
@@ -286,6 +287,8 @@ class World:
     def lamp_lit(self, pos: tuple) -> bool:
         if self.get(pos) != M.LAMP:
             return False
+        if self.cpu_lamps.get(pos):
+            return True
         if self.analog.lamp_on(pos):
             return True
         if terminal_powers_lamp(self, pos):

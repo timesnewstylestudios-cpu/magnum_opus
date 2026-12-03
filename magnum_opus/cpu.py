@@ -60,6 +60,7 @@ class CPU:
         self.z = 0
         self.c = 0
         self.halted = False
+        self.last_opcode = 0
 
     def reset(self, pc: int = 0) -> None:
         self.a = 0
@@ -82,6 +83,7 @@ class CPU:
         if self.halted:
             return False
         op = self.mem[self.pc]
+        self.last_opcode = op
         arg = self.mem[(self.pc + 1) & 255]
         self.pc = (self.pc + 2) & 255
         if op == NOP:

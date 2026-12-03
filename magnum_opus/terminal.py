@@ -132,7 +132,17 @@ class TerminalSession:
         self.sync_inputs(world, pos)
         alive = self.machine().step()
         self.sync_outputs(world, pos)
+        self.publish_board(world, pos)
         return alive
+
+    def publish_board(self, world, pos: tuple) -> None:
+        from magnum_opus.cpu_board import board_from_terminal, show_bus
+
+        layout = board_from_terminal(world, pos)
+        if layout is None:
+            return
+        machine = self.machine()
+        show_bus(world, layout, machine.a, getattr(machine, "last_opcode", 0))
 
     def run_slice(self, world, pos: tuple, steps: int = 12) -> int:
         done = 0
@@ -156,7 +166,7 @@ class TerminalSession:
         ports_out = " ".join(f"{cpu.out_ports[i]}" for i in range(6))
         ports_in = " ".join(f"{cpu.in_ports[i]}" for i in range(6))
         mem = " ".join(f"{cpu.mem[0xE0 + i]:02X}" for i in range(8))
-        help_line = "F3 assemble  F6 step  F7 run  F4 reset  F10 chip/emulator  F11 lockstep  Esc close"
+        help_line = "F3 assemble  F6 step  F7 run  F4 reset  F10 chip  F11 lockstep  F12 board  Esc close"
         note = self.message
         return "\n".join(
             [
