@@ -22,13 +22,9 @@ docs, commit messages, and identifiers. There is no translation catalog.
 
 ## Setup
 
-GitHub Actions runs the tests on **Python 3.12** (see
-`.github/workflows/ci.yml`). Use 3.12 or newer locally so you match CI.
-
-The tree currently disagrees with itself about the floor. `README.md` says
-3.10 or newer and also mentions a 3.14 pin for uv. `pyproject.toml` says
-`requires-python >= 3.14`. The tests do not use syntax that 3.12 lacks. Until
-those three statements are the same, follow CI.
+GitHub Actions, `pyproject.toml`, and the README all require **Python 3.12**
+or newer. Use 3.12 locally so you match CI. The tests do not need a newer
+interpreter.
 
 Windows, Linux, or macOS. Playing needs a desktop OpenGL window. The tests
 do not.
@@ -152,15 +148,15 @@ obvious, and you do not have to redesign a solver.
 
 | Task | Difficulty | Python and other knowledge | Good first issue | Start in |
 | --- | --- | --- | --- | --- |
-| Make the Python version statements agree (README, `pyproject.toml`, CI on 3.12) and say which interpreter a new contributor should install | Small | Beginner. Packaging metadata, no game logic | Yes | `README.md`, `pyproject.toml`, `.github/workflows/ci.yml` |
+| Make the Python version statements agree (README, `pyproject.toml`, CI on 3.12) and say which interpreter a new contributor should install | Small | Done. All three say 3.12 or newer | Yes | `README.md`, `pyproject.toml`, `.github/workflows/ci.yml` |
 | Review material blurbs against a handbook value (density, resistivity, melting point, hardness) and correct the ones that are wrong, with the source named in the blurb | Small | Beginner Python. Comfort reading a table of physical constants | Yes | `materials.py`, `tests/test_materials.py` |
-| Timed furnace. Heat a recipe over seconds of coal burn instead of finishing it on one keypress. Survival still spends the same inputs | Medium | Intermediate. A small state machine in `device_data`, a headless test that steps time. No new chemistry | Yes | `crafting.py`, `app.py` (the E key on a furnace), `world.py` device payloads |
+| Timed furnace. Heat a recipe over seconds of coal burn instead of finishing it on one keypress. Survival still spends the same inputs | Medium | Done. Four seconds per coal in the recipe. Inputs are spent when the fire is lit | Yes | `crafting.py` |
 | Gamepad on real hardware. The mapping is tested as numbers. Walk, look, place, break, and the terminal key need a pass with a controller attached, then a note of what failed | Medium | Intermediate. Panda device polling, deadzones. You need the controller | Yes, if you have the hardware | `input_map.py`, `app.py` |
 | Store a temperature on each column, from latitude and the existing day and tilt, and show it. Do not yet melt blocks | Medium | Intermediate. The astronomy model is already headless. Keep terrain generation deterministic | No. It touches every column | `astronomy.py`, `terrain.py`, `tests/test_terrain.py` |
 | A larger shell that is still 1 m blocks at the face centre. Summaries have to appear before the full mesh, and old saves keep their old radius | Large | Done. Face 2048, sea radius 1024 m, far LOD first, old saves keep their own radius | No | `config.py`, `stream.py`, `lod.py` |
 | Gate-level decode and a memory built as chips, so the terminal's chip CPU is not a Python `step` plus a byte array. Same programs, same results as the emulator | Large | Done. Decoder, latches, and `ram256` are chips. F11 locksteps them. A walkable bus of those gates in the world is still open | No | `chips.py`, `docs/chips.md` |
 | A continuous MOSFET curve in place of the on/off channel, still falling back to the boolean solver when the net has no analog parts | Large | Advanced. The nodal solver, plus a simple device equation you can check against a DC operating point | No | `analog.py`, `docs/analog.md`, `tests/test_analog.py` |
-| Water you can see through, instead of an opaque cube | Large | Advanced. The mesher and the GLSL shader. Sorting or a second pass. Easy to break the depth of the rest of the shell | No | `mesher.py`, the shader in `app.py`, `materials.py` (`WATER`) |
+| Water you can see through, instead of an opaque cube | Large | Done for translucency. Water quads use vertex alpha. You can still stand on the voxel | No | `mesher.py`, `materials.py` |
 | Measure a Cython build of the hot modules against pure Python with `python -m magnum_opus.bench`, and record the numbers. The extension stays optional | Medium | Advanced if you change the loops. Intermediate if you only build what `setup_cython.py` already lists and write the numbers down | The measurement write-up is a good first issue. Rewriting a loop is not | `setup_cython.py`, `bench.py`, `docs/cython.md` |
 
 The roadmap's analog section still lists "use resistivity", "sources become

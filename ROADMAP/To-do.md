@@ -39,7 +39,7 @@ milestone is the top section. Later sections are not promises of order.
 - [ ] Food, breath, heat, and injury as plain physical models, not a quest line
 - [x] Smelting and reduction: ore to metal, quartz and sand to silicon, doping to n-type and p-type
 - [x] Tools whose cost is material and whose speed follows hardness
-- [ ] The furnace as a timed heat model instead of one keypress per recipe
+- [x] The furnace as a timed heat model: four seconds of fire per coal in the recipe
 
 ## Chip workbench
 
@@ -75,7 +75,7 @@ milestone is the top section. Later sections are not promises of order.
 ## Planets
 
 - [x] Larger shell: 2048² faces, 1024 m sea radius, 1 m blocks, horizon about 60 m
-- [ ] Oceans that are not a solid voxel
+- [ ] Oceans you can swim in (water is translucent now; the voxel is still solid underfoot)
 - [ ] A climate that stores temperature per column, not only latitude
 
 ## Multiplayer

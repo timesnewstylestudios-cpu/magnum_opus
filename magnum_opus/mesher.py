@@ -151,9 +151,12 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
                     break
                 pos = (face, u, v, d)
                 mat = get(pos)
-                if mat != air and M.is_opaque(mat):
+                # Water is translucent: it hides faces behind it, and it is drawn itself.
+                if mat != air and (M.is_opaque(mat) or mat == M.WATER):
                     tile = tile_of.get(mat, 0)
                     rgba = (1.0, 1.0, 1.0, 1.0)
+                    if mat == M.WATER:
+                        rgba = (0.65, 0.82, 0.95, 0.45)
                     if mat == lamp_id and world.lamp_lit(pos):
                         tile = lamp_on_tile
                         rgba = (2.4, 2.1, 0.7, 1.0)
@@ -161,7 +164,9 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
                     direction = 0
                     while direction < 6:
                         nxt = step(pos, direction)
-                        if nxt is None or not M.is_opaque(get(nxt)):
+                        nxt_mat = air if nxt is None else get(nxt)
+                        hides = nxt is not None and (M.is_opaque(nxt_mat) or nxt_mat == M.WATER)
+                        if not hides:
                             if globe:
                                 corners = _globe_corners(face, u, v, d, face_size, inner, block, direction)
                             else:

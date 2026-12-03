@@ -1,6 +1,6 @@
 """Material table: real quantities, stable ids, circuit tags."""
 
-from magnum_opus.materials import AIR, MATERIALS, PALETTE_PAGES, circuit_kind, get_material
+from magnum_opus.materials import AIR, MATERIALS, PALETTE_PAGES, WATER, circuit_kind, get_material
 
 
 def test_ids_are_dense_and_unique():
@@ -45,3 +45,9 @@ def test_palette_covers_logic_devices():
 def test_air_is_not_a_circuit():
     assert circuit_kind(AIR) == ""
     assert get_material(AIR).solid is False
+
+
+def test_water_is_translucent_and_still_stands():
+    water = get_material(WATER)
+    assert water.opaque is False
+    assert water.solid is True
