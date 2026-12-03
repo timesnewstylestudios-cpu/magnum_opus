@@ -154,8 +154,8 @@ _add(_m(
 _add(_m(
     id=WATER, key="water", name="Water", category="liquid", formula="H2O",
     density_kg_m3=997, resistivity_ohm_m=1.8e5, melting_point_k=273.15, hardness_mohs=None,
-    solid=True, opaque=True, replaceable=True, circuit="", rgb=(48, 110, 190),
-    blurb="Liquid water at the sea-level shell. The resistivity is for very pure water; dissolved ions make real seawater conduct far better. In play, water is a solid-looking voxel you can replace.",
+    solid=True, opaque=False, replaceable=True, circuit="", rgb=(48, 110, 190),
+    blurb="Liquid water at the sea-level shell. The resistivity is for very pure water; dissolved ions make real seawater conduct far better. The voxel is translucent: you can see the blocks through it, and you can still stand on it.",
 ))
 _add(_m(
     id=WOOD, key="wood", name="Wood", category="organic", formula="cellulose/lignin",

@@ -254,7 +254,7 @@ void main() {
     vec3 emission = max(vertex_color.rgb - vec3(1.0), vec3(0.0));
     vec3 albedo = texture(p3d_Texture0, uvs).rgb * tint;
     vec3 lit = albedo * (ambient + sun_color * ndl) + emission;
-    fragColor = vec4(lit, 1.0);
+    fragColor = vec4(lit, vertex_color.a);
 }
 """,
         )
@@ -299,6 +299,12 @@ void main() {
         model = self.Mesh(vertices=vertices, normals=normals, uvs=uvs, colors=colors, triangles=indices)
         entity = self.Entity(model=model, shader=self.shader, double_sided=True)
         entity.setTexture(self.atlas)
+        try:
+            from panda3d.core import TransparencyAttrib
+
+            entity.setTransparency(TransparencyAttrib.MAlpha)
+        except Exception:
+            pass
         self.chunks[key] = entity
         if not key or key[0] != "lod":
             stale = [
@@ -402,6 +408,7 @@ void main() {
             self._move(dt)
         self._aim_camera()
         self._sim(dt)
+        self._tick_furnaces(dt)
         self._run_terminal()
         self._flush_meshes()
         self._stream(dt)
@@ -1099,18 +1106,42 @@ void main() {
             offset += 1
         self._say("Workbench craft needs the gate blocks and a chip blank.")
 
-    def _smelt(self) -> None:
-        from magnum_opus.crafting import RECIPES, can_perform, perform
+    def _tick_furnaces(self, dt: float) -> None:
+        from magnum_opus.crafting import finish_smelt, tick_smelt
+        from magnum_opus.materials import FURNACE
 
+        if self.world is None:
+            return
+        for pos, data in list(self.world.device_data.items()):
+            if self.world.get(pos) != FURNACE or not data.get("recipe"):
+                continue
+            if tick_smelt(data, dt):
+                recipe = finish_smelt(self.inventory, data)
+                self._say(f"Furnace finished {recipe.name}")
+
+    def _smelt(self) -> None:
+        from magnum_opus.crafting import RECIPES, can_perform, smelt_seconds, start_smelt
+
+        assert self.world is not None
+        hit = self._ray()
+        if hit is None:
+            return
+        pos = hit[0]
+        device = self.world.device_data.setdefault(pos, {})
+        if device.get("recipe"):
+            need = float(device.get("need", 1.0))
+            done = float(device.get("progress", 0.0))
+            self._say(f"Burning {device['recipe']}: {done:.1f}/{need:.1f} s")
+            return
         smelts = [recipe for recipe in RECIPES if recipe.kind == "smelt"]
         start = self.smelt_cursor % len(smelts)
         offset = 0
         while offset < len(smelts):
             recipe = smelts[(start + offset) % len(smelts)]
             if can_perform(self.inventory, recipe):
-                perform(self.inventory, recipe)
+                start_smelt(self.inventory, recipe, device)
                 self.smelt_cursor = (start + offset + 1) % len(smelts)
-                self._say(f"{recipe.name}: {recipe.note}")
+                self._say(f"Lit {recipe.name}, {smelt_seconds(recipe):.0f}s. {recipe.note}")
                 return
             offset += 1
         self._say("Furnace needs the ore and the coal listed in the recipe.")

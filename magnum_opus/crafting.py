@@ -169,6 +169,54 @@ RECIPES: tuple[Recipe, ...] = (
 BY_NAME = {recipe.name: recipe for recipe in RECIPES}
 
 
+def smelt_seconds(recipe: Recipe) -> float:
+    """Seconds of fire. Each coal in the recipe is four seconds of burn."""
+    coals = 0
+    for mat, count in recipe.inputs:
+        if mat == COAL:
+            coals += count
+    if coals < 1:
+        coals = 1
+    return 4.0 * float(coals)
+
+
+def start_smelt(inventory, recipe: Recipe, device: dict) -> None:
+    """Consume the inputs and start the clock. The output arrives when time is up."""
+    if device.get("recipe"):
+        raise RuntimeError("furnace is already burning")
+    if not can_perform(inventory, recipe):
+        raise RuntimeError(f"missing inputs for {recipe.name}")
+    if not getattr(inventory, "creative", False):
+        for mat, count in recipe.inputs:
+            left = count
+            while left > 0:
+                inventory.consume(mat)
+                left -= 1
+    device["recipe"] = recipe.name
+    device["progress"] = 0.0
+    device["need"] = smelt_seconds(recipe)
+
+
+def tick_smelt(device: dict, dt: float) -> bool:
+    """Advance the fire. True when the recipe has finished and should be collected."""
+    if not device.get("recipe"):
+        return False
+    device["progress"] = float(device.get("progress", 0.0)) + float(dt)
+    return device["progress"] >= float(device.get("need", smelt_seconds(BY_NAME[device["recipe"]])))
+
+
+def finish_smelt(inventory, device: dict) -> Recipe:
+    name = device.get("recipe")
+    if not name:
+        raise RuntimeError("furnace is empty")
+    recipe = BY_NAME[name]
+    inventory.give(recipe.output, recipe.count)
+    device["recipe"] = ""
+    device["progress"] = 0.0
+    device["need"] = 0.0
+    return recipe
+
+
 def can_perform(inventory, recipe: Recipe) -> bool:
     if getattr(inventory, "creative", False):
         return True

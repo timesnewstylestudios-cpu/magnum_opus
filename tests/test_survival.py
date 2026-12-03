@@ -33,6 +33,23 @@ from magnum_opus.materials import (
 )
 
 
+def test_furnace_burns_for_a_few_seconds_per_coal():
+    from magnum_opus.crafting import finish_smelt, smelt_seconds, start_smelt, tick_smelt
+
+    inv = Inventory(creative=False)
+    inv.give(IRON_ORE, 1)
+    inv.give(COAL, 1)
+    device: dict = {}
+    start_smelt(inv, BY_NAME["iron"], device)
+    assert inv.count(IRON_ORE) == 0
+    assert inv.count(IRON) == 0
+    assert tick_smelt(device, 0.5) is False
+    assert tick_smelt(device, smelt_seconds(BY_NAME["iron"])) is True
+    finish_smelt(inv, device)
+    assert inv.count(IRON) == 1
+    assert device["recipe"] == ""
+
+
 def test_creative_break_is_instant_and_picks_change_survival_time():
     assert break_seconds(STONE, IRON_PICK, survival=False) == 0.0
     hand = break_seconds(IRON_ORE, 0, survival=True)
