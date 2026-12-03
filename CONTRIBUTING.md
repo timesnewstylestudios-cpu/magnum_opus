@@ -136,7 +136,7 @@ lists of floats and a solver written in the module.
 | MOM-8 ISA, assembler, emulator | Intermediate | Byte arrays, two-byte instructions, flags Z and C, a two-pass assembler (labels, `;` comments, `int(text, 0)`). Comparing two machines step by step. | `cpu.py`, `programs.py`, `docs/isa.md`, `tests/test_cpu.py`, `tests/test_terminal.py` |
 | Survival, materials, chemistry | Intermediate for recipes and tools. Beginner for a new blurb or a hardness note. | Dataclasses, integer counts, hardness / tool speed. Real reactions in miniature: carbon reduces an oxide, `SiO2 + 2C → Si + 2CO`, phosphorus donors, boron acceptors. Not a process simulator. | `materials.py`, `crafting.py`, `inventory.py`, `docs/survival.md`, `tests/test_survival.py`, `tests/test_materials.py` |
 | Saves and format migration | Intermediate | `zlib`, JSON, a 4-byte magic header, versioned `migrate()`. Old files must keep their planet and their edits. Tests build a raw older blob rather than trusting `dumps`. | `savefile.py`, `world.py` (`to_state`, `apply_state`), `docs/save-format.md`, `tests/test_save_world.py` |
-| Cython optimization | Advanced | The same source must stay valid Python. Typed locals, no Python objects in the inner loop you care about, `cythonize` in `setup_cython.py`. Measure with `python -m magnum_opus.bench` before and after. Do not require the extension. Memoryviews are appropriate only if the pure-Python fallback still runs the tests. | `docs/cython.md`, `setup_cython.py`, one hot module such as `mesher.py` or `lod.py` |
+| Cython optimization | Advanced | The same source must stay valid Python. The optional build is `setup_cython.py`, off unless those `.so` files exist. Measured gain on this machine is about 1.2× for the mesher and the DC solve, and none on a short gate settle, because the loops still use Python objects. | `docs/cython.md`, `setup_cython.py`, `bench_accel.py` |
 | Future peer-to-peer edit ledger | Advanced, and not started | Hashes that chain records, a local signing key, append-only history, conflict by chain order. No coin, balance, mint, or fee. Terrain is regenerated from the seed and the edits are replayed, same as a `.mop` load. Sockets or a hole-punch come after the record format. | `docs/multiplayer.md`, then `savefile.py`. There is no network module. |
 
 ## Next step
@@ -157,7 +157,7 @@ obvious, and you do not have to redesign a solver.
 | Gate-level decode and a memory built as chips, so the terminal's chip CPU is not a Python `step` plus a byte array. Same programs, same results as the emulator | Large | Done. Decoder, latches, and `ram256` are chips. F11 locksteps them. A walkable bus of those gates in the world is still open | No | `chips.py`, `docs/chips.md` |
 | A continuous MOSFET curve in place of the on/off channel, still falling back to the boolean solver when the net has no analog parts | Large | Done. Square-law channel resistance. The NAND test still passes. An RC relaxation clock is headless; there is no capacitor block yet | No | `analog.py`, `docs/analog.md` |
 | Water you can see through, instead of an opaque cube | Large | Done for translucency. Water quads use vertex alpha. You can still stand on the voxel | No | `mesher.py`, `materials.py` |
-| Measure a Cython build of the hot modules against pure Python with `python -m magnum_opus.bench`, and record the numbers. The extension stays optional | Medium | Advanced if you change the loops. Intermediate if you only build what `setup_cython.py` already lists and write the numbers down | The measurement write-up is a good first issue. Rewriting a loop is not | `setup_cython.py`, `bench.py`, `docs/cython.md` |
+| Measure a Cython build of the hot modules against pure Python with `python -m magnum_opus.bench_accel`, and record the numbers. The extension stays optional | Medium | Done. About 1.2× on the mesher and the DC ladder. The XOR settle did not move. Extensions are not shipped | The measurement write-up is a good first issue. Rewriting a loop is not | `docs/cython.md`, `bench_accel.py` |
 
 The roadmap's analog section still lists "use resistivity", "sources become
 voltages", and "fall back to boolean". That work is already in `analog.py`
@@ -190,10 +190,11 @@ Call it done when all of these are true:
    1 m blocks, standing horizon about 60 m, far summaries first. What remains
    is whatever the next growth needs (a climate grid, oceans you can see
    through). Old saves still load on the planet size stored in the file.
-4. **Cython, measured and optional.** `python -m magnum_opus.bench` prints a
-   pure-Python column and, when the extensions from `setup_cython.py` are
-   built, a second column. `python -m pytest` passes with the extensions
-   absent. No new required dependency.
+4. **Cython, measured and optional.** Done. `python -m magnum_opus.bench_accel`
+   prints which implementation is loaded. On this machine the extension is
+   about 1.2× on a full small-planet mesh and on a 20-node DC ladder, and it
+   does not move a short gate settle. `python -m pytest` passes with the
+   extensions absent, which is the default. No new required dependency.
 5. **The bar around the change.** English only. CC0. No Minecraft assets.
    Headless tests. CI green. Screenshots of the larger globe and of the
    machine if the view changed.

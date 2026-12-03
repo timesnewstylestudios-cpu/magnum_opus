@@ -68,7 +68,7 @@ milestone is the top section. Later sections are not promises of order.
 
 ## Performance
 
-- [ ] Measure the Cython build against the pure Python mesher and terrain generator
+- [x] Measure the Cython build against the pure Python mesher and the DC solver (`docs/cython.md`)
 - [x] Mesh full chunks only near the player; draw summaries farther out
 - [x] Keep the inner core out of the mesh until a tunnel reaches it
 
