@@ -11,14 +11,17 @@ The solver is nodal. Voltage sources are Norton equivalents (a series internal
 resistance plus a current injection). One node is ground. A tiny leak to
 ground keeps a floating island from making the matrix singular.
 
-Small networks use Gaussian elimination. Larger ones use Gauss-Seidel. MOSFET
-channels are a switch-level model: R_on when |Vgs| exceeds the threshold,
-R_off otherwise, wrapped around the linear solve until the switches stop
-changing. Boolean gates stay on the event-driven path; this module is only
-the analog one. ``docs/analog.md`` describes how the world picks.
+Small networks use Gaussian elimination. Larger ones use Gauss-Seidel. A MOSFET
+channel is a square-law resistance: off below threshold, and otherwise
+proportional to 1/(Vgs - Vth)^2, matched to R_on at 4 V of overdrive. A
+separate RC step integrates capacitors; a relaxation loop of that step is an
+RC clock. Boolean gates stay on the event-driven path. ``docs/analog.md``
+describes how the world picks.
 """
 
 from __future__ import annotations
+
+import math
 
 from magnum_opus import materials as M
 from magnum_opus.circuits import OPPOSITE, side_dir
@@ -35,6 +38,9 @@ NMOS_VTH = 1.0
 PMOS_VTH = 1.0
 NMOS_RON = 50.0
 NMOS_ROFF = 1.0e7
+# Overdrive at which the square-law channel equals R_on. Id ∝ (Vgs - Vth)^2,
+# so the equivalent resistance scales as 1 / overdrive^2.
+NMOS_RON_OVERDRIVE = 4.0
 DEFAULT_RESISTOR_OHM = 1000.0
 
 
@@ -59,6 +65,90 @@ def choose_analog_mode(node_count: int) -> str:
     if node_count <= ANALOG_MNA_LIMIT:
         return "mna"
     return "relax"
+
+
+def channel_ohms(drive: float, vth: float, r_on: float, r_off: float) -> float:
+    """Square-law channel resistance.
+
+    ``drive`` is Vgs for an NMOS and Vsg for a PMOS. Below threshold the
+    channel is ``r_off``. Above it, Id scales with overdrive squared, so
+
+        R = R_on * (V_ref / overdrive)^2
+
+    with ``V_ref`` = ``NMOS_RON_OVERDRIVE``. The result is clamped to
+    ``[r_on / 4, r_off]`` so a huge overdrive cannot short the node.
+    """
+    if r_on <= 0.0:
+        r_on = NMOS_RON
+    if r_off < r_on:
+        r_off = r_on
+    overdrive = drive - vth
+    if overdrive <= 1.0e-6:
+        return r_off
+    ref = NMOS_RON_OVERDRIVE
+    ohms = r_on * (ref * ref) / (overdrive * overdrive)
+    if ohms > r_off:
+        return r_off
+    floor = r_on * 0.25
+    if ohms < floor:
+        return floor
+    return ohms
+
+
+def step_rc(volts: float, target: float, r_ohm: float, c_farad: float, dt: float) -> float:
+    """Exact step of a series RC toward ``target``. v(t) = target + (v0 - target) e^{-t/RC}."""
+    if dt <= 0.0:
+        return volts
+    if c_farad <= 0.0 or r_ohm <= 0.0:
+        return target
+    tau = r_ohm * c_farad
+    return target + (volts - target) * math.exp(-dt / tau)
+
+
+def run_rc_clock(
+    r_ohm: float,
+    c_farad: float,
+    dt: float,
+    steps: int,
+    v_low: float = 1.0,
+    v_high: float = 4.0,
+    v_supply: float = 5.0,
+) -> tuple[list[float], list[float]]:
+    """Relaxation oscillator: charge toward the rail, flip at the thresholds.
+
+    Returns the voltage samples and the times at which the supply flipped.
+    The half-period is RC * ln((V_supply - V_start) / (V_supply - V_end)).
+    """
+    volts = 0.0
+    charging = True
+    samples: list[float] = []
+    flips: list[float] = []
+    t = 0.0
+    n = 0
+    while n < steps:
+        target = v_supply if charging else 0.0
+        volts = step_rc(volts, target, r_ohm, c_farad, dt)
+        samples.append(volts)
+        if charging and volts >= v_high:
+            charging = False
+            flips.append(t)
+        elif (not charging) and volts <= v_low:
+            charging = True
+            flips.append(t)
+        t += dt
+        n += 1
+    return samples, flips
+
+
+def rc_half_period(r_ohm: float, c_farad: float, v_start: float, v_end: float, v_supply: float) -> float:
+    """Time for an exponential from ``v_start`` to ``v_end`` aimed at ``v_supply``."""
+    num = v_supply - v_start
+    den = v_supply - v_end
+    if r_ohm <= 0.0 or c_farad <= 0.0 or num == 0.0 or den == 0.0:
+        return 0.0
+    if num / den <= 0.0:
+        return 0.0
+    return r_ohm * c_farad * math.log(num / den)
 
 
 def solve_dc(
@@ -269,8 +359,9 @@ def solve_mosfets(
                 drive = vs - vg
             else:
                 drive = vg - vs
-            new_r = float(dev["r_on"]) if drive > float(dev["vth"]) else float(dev["r_off"])
-            if new_r != channels[index]:
+            new_r = channel_ohms(drive, float(dev["vth"]), float(dev["r_on"]), float(dev["r_off"]))
+            # A tiny deadband so the sweep settles instead of hunting a float.
+            if abs(new_r - channels[index]) / max(channels[index], 1.0) > 0.02:
                 channels[index] = new_r
                 changed = True
             index += 1
