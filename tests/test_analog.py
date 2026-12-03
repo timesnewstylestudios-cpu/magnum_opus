@@ -4,10 +4,14 @@ from magnum_opus.analog import (
     BATTERY_RINT,
     BATTERY_VOLT,
     add_source,
+    channel_ohms,
     choose_analog_mode,
     material_trace_ohm,
+    rc_half_period,
+    run_rc_clock,
     solve_dc,
     solve_mosfets,
+    step_rc,
     trace_resistance,
 )
 from magnum_opus.materials import COPPER, IRON
@@ -104,6 +108,40 @@ def test_nmos_nand():
     assert run(True, False) > 4.0
     assert run(False, True) > 4.0
     assert run(True, True) < 1.0
+
+
+def test_square_law_quadruples_conductance_when_overdrive_doubles():
+    # vth = 1. R at 2 V overdrive should be 4x R at 4 V overdrive.
+    low = channel_ohms(3.0, 1.0, 50.0, 1.0e7)
+    high = channel_ohms(5.0, 1.0, 50.0, 1.0e7)
+    assert high < low
+    assert abs((low / high) - 4.0) < 0.05
+    assert channel_ohms(0.5, 1.0, 50.0, 1.0e7) == 1.0e7
+
+
+def test_rc_step_is_one_time_constant():
+    # After RC seconds aimed at 10 V from 0, the node is at about 6.32 V.
+    got = step_rc(0.0, 10.0, 1000.0, 1.0e-3, 1.0)
+    assert abs(got - 10.0 * (1.0 - 2.718281828 ** -1.0)) < 0.05
+
+
+def test_rc_clock_period_matches_the_exponential():
+    r_ohm = 1000.0
+    c_farad = 1.0e-6
+    half = rc_half_period(r_ohm, c_farad, 1.0, 4.0, 5.0)
+    # Discharge from 4 V toward 0 V, stopping at 1 V, is the same RC ln 4.
+    period = 2.0 * half
+    dt = period / 40.0
+    steps = int(period / dt * 8)
+    _samples, flips = run_rc_clock(r_ohm, c_farad, dt, steps)
+    assert len(flips) >= 6
+    gaps = []
+    index = 1
+    while index < len(flips):
+        gaps.append(flips[index] - flips[index - 1])
+        index += 1
+    mean = sum(gaps) / len(gaps)
+    assert abs(mean - half) / half < 0.15
 
 
 def test_world_battery_drives_a_resistor():

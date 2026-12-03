@@ -46,7 +46,7 @@ milestone is the top section. Later sections are not promises of order.
 - [x] A sub-grid inside a block for devices, and a chip you can place
 - [ ] A millimetre grid with oxide and metal layers as their own voxels
 - [x] A switch-level MOSFET (threshold, R_on / R_off) you can place in the world
-- [ ] A continuous transistor curve instead of the on/off model
+- [x] A continuous transistor curve: square-law channel resistance, plus an RC relaxation clock
 - [x] Promote a verified sub-circuit into a chip (truth table or nested chips)
 - [x] Opcode decode and the register file as chips, not as the Python step
 

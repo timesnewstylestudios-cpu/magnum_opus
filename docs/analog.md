@@ -35,9 +35,19 @@ shows voltage, current, and power.
 | Battery | 1.5 V, 0.5 ohm internal. Facing side is positive, the opposite side is negative. |
 | Resistor | Explicit ohms along the facing axis. Default 1000. `[` and `]` scale it by ten. Power is I²R. |
 | Lamp | 220 ohm. Lights when it dissipates more than 0.02 W. |
-| NMOS | Drain = facing, source = opposite, gate = the side roll selects. Channel is 50 ohm when Vgs > 1 V, else 10 MΩ. |
-| PMOS | Same pins. Conducts when the source is more than 1 V above the gate. |
+| NMOS | Drain = facing, source = opposite, gate = the side roll selects. The channel is off (10 MΩ) when Vgs is below 1 V. Above threshold, Id follows a square law, so R = 50 Ω * (4 V / overdrive)^2. At 4 V of overdrive the channel is 50 Ω, the old switch-level on-resistance. |
+| PMOS | Same pins and the same square law, with drive measured as Vsg. |
 
 A resistor-transistor NAND is two NMOS in series from the output to ground,
 with a pull-up resistor to the positive rail. The output is low only when
-both gates are high. That network is in the tests.
+both gates are high. That network is in the tests. With the square-law
+channel, 5 V on a gate is 4 V of overdrive and the channel is the old 50 ohm,
+so the NAND thresholds are unchanged.
+
+## RC clock
+
+`step_rc` is the exact series-RC step. `run_rc_clock` charges a capacitor
+toward 5 V and discharges it toward 0 V, flipping at 4 V and 1 V. Each half
+period is `RC ln 4`. The DC solver is not involved: a capacitor is an open
+circuit at DC, and the oscillation is this transient loop. There is no
+capacitor block in the world yet.
