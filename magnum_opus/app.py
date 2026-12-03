@@ -647,7 +647,7 @@ void main() {
         if key == "escape":
             self._close_terminal()
             return True
-        if key in ("f5", "f9", "f8"):
+        if key in ("f5", "f9", "f8", "f12"):
             return False
         if key == "f3":
             session.assemble_and_load()
@@ -786,7 +786,7 @@ void main() {
         ]
         if self.help_on:
             lines.append("WASD fly  mouse look  LMB break  RMB place  1-9 bar  Tab page  E use  G survival")
-            lines.append("F fly  F5 save  F9 load  F8 adder  -/= time  [ ] resistor  probe shows V/I/P")
+            lines.append("F fly  F5 save  F9 load  F8 adder  F12 CPU street  -/= time  [ ] resistor")
         if self.workbench_pos is not None:
             lines.append("Workbench: F3 package adder  F6 register, PC, ALU  F7 save chip library")
         if self.shot_caption:
@@ -984,6 +984,8 @@ void main() {
             self._load()
         elif key in ("f8",):
             self._stamp()
+        elif key in ("f12",):
+            self._stamp_cpu()
         elif key in ("-", "minus"):
             self._scale_time(0.5)
         elif key in ("=", "equals", "+"):
@@ -1286,6 +1288,23 @@ void main() {
                 self.lamp_cache[pos] = self.world.circuit.lamp_on(pos)
         self._say("Stamped a 4-bit adder. Inputs A=7, B=7. Sum lamps should read 14.")
 
+    def _stamp_cpu(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        from magnum_opus.cpu_board import stamp_cpu_board
+
+        up = self.world.up_at(self.flyer.pos) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        hit = self.world.raycast(add(self.flyer.pos, mul(up, 0.3)), mul(up, -1.0), max_dist=8.0, step_m=0.05)
+        if hit is None or hit[1] is None:
+            self._say("Stand on the ground to stamp the CPU street.")
+            return
+        layout = stamp_cpu_board(self.world, hit[1])
+        self._say(
+            "Stamped the chip CPU: decoder, ALU, register, PC, RAM, and 8 bus lamps. "
+            "Open the terminal (E), F10 chip, F6 step. Lamps show accumulator bits."
+        )
+        for pos in layout["lamps"]:
+            self.world.dirty_chunks.add(self.world.chunk_key(tuple(pos)))
+
     def _say(self, text: str) -> None:
         self.message = text
         self.message_t = 4.0
@@ -1330,6 +1349,12 @@ void main() {
         elif self.frame == 23:
             self._warm_plan(48)
             self._grab(folder / "survival.png")
+        elif self.frame == 24:
+            self._pose_cpu_board()
+        elif self.frame == 27:
+            self._flush_meshes()
+            self._warm_view(self.flyer.pos, limit=40)
+            self._grab(folder / "cpu-board.png")
             print(f"wrote screenshots in {folder}")
             self.application.quit()
         self._aim_camera()
@@ -1367,6 +1392,27 @@ void main() {
         self.flyer.pitch = -0.28
         self.flyer.flying = True
         self.shot_caption = "Distance LOD. Coarser rings run out to the limb; full blocks load as you arrive."
+
+    def _pose_cpu_board(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        from magnum_opus.cpu import LDI
+        from magnum_opus.cpu_board import show_bus, stamp_cpu_board
+
+        eye, _heading = self.world.spawn_pose()
+        up = normalize(eye) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        hit = self.world.raycast(add(eye, mul(up, 0.3)), mul(up, -1.0), max_dist=8.0, step_m=0.05)
+        if hit is None or hit[1] is None:
+            self.shot_caption = "CPU street (no ground under the spawn)."
+            return
+        layout = stamp_cpu_board(self.world, hit[1])
+        show_bus(self.world, layout, 0xA5, LDI)
+        alu = self.world.cell_center(tuple(layout["alu"]))
+        ram = self.world.cell_center(tuple(layout["ram"]))
+        self.flyer.pos = add(alu, mul(up, 2.4))
+        self.flyer.heading = normalize(sub(ram, alu))
+        self.flyer.pitch = -0.45
+        self.flyer.flying = True
+        self.shot_caption = "Chip CPU street. Lamps are accumulator 0xA5 (low bit nearest)."
 
     def _pose_workbench(self) -> None:
         assert self.world is not None and self.flyer is not None

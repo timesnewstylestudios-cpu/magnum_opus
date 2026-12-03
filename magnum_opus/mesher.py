@@ -160,6 +160,8 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
                     if mat == lamp_id and world.lamp_lit(pos):
                         tile = lamp_on_tile
                         rgba = (2.4, 2.1, 0.7, 1.0)
+                    if mat == M.CHIP and world.device_data.get(pos, {}).get("hot"):
+                        rgba = (1.5, 2.3, 1.6, 1.0)
                     uv = tile_uvs(tile, tiles_x, tiles_y)
                     direction = 0
                     while direction < 6:
