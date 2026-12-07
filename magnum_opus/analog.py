@@ -302,73 +302,29 @@ def _mna(
     m = len(unknowns)
     if m == 0:
         return [0.0] * node_count
+    from magnum_opus.numeric import gauss_flat, zeros
+
     index = {node: row for row, node in enumerate(unknowns)}
-    matrix = [[0.0] * m for _ in range(m)]
-    rhs = [0.0] * m
+    mat = zeros("d", m * m)
+    rhs = zeros("d", m)
     row = 0
     while row < m:
         node = unknowns[row]
-        matrix[row][row] = diag[node]
+        mat[row * m + row] = diag[node]
         for other, g in off[node].items():
             if other == ground:
                 continue
-            matrix[row][index[other]] -= g
+            mat[row * m + index[other]] -= g
         rhs[row] = current[node]
         row += 1
-    solved = _gauss(matrix, rhs)
+    gauss_flat(m, mat, rhs)
     volts = [0.0] * node_count
     row = 0
     while row < m:
-        volts[unknowns[row]] = solved[row]
+        volts[unknowns[row]] = rhs[row]
         row += 1
     volts[ground] = 0.0
     return volts
-
-
-def _gauss(matrix: list[list[float]], rhs: list[float]) -> list[float]:
-    """Partial-pivot Gaussian elimination. ``matrix`` and ``rhs`` are consumed."""
-    m = len(rhs)
-    col = 0
-    while col < m:
-        pivot_row = col
-        pivot_abs = abs(matrix[col][col])
-        row = col + 1
-        while row < m:
-            mag = abs(matrix[row][col])
-            if mag > pivot_abs:
-                pivot_abs = mag
-                pivot_row = row
-            row += 1
-        if pivot_abs < 1.0e-18:
-            col += 1
-            continue
-        if pivot_row != col:
-            matrix[col], matrix[pivot_row] = matrix[pivot_row], matrix[col]
-            rhs[col], rhs[pivot_row] = rhs[pivot_row], rhs[col]
-        pivot = matrix[col][col]
-        row = col + 1
-        while row < m:
-            factor = matrix[row][col] / pivot
-            if factor != 0.0:
-                c = col
-                while c < m:
-                    matrix[row][c] -= factor * matrix[col][c]
-                    c += 1
-                rhs[row] -= factor * rhs[col]
-            row += 1
-        col += 1
-    answer = [0.0] * m
-    i = m - 1
-    while i >= 0:
-        total = rhs[i]
-        j = i + 1
-        while j < m:
-            total -= matrix[i][j] * answer[j]
-            j += 1
-        diag = matrix[i][i]
-        answer[i] = total / diag if abs(diag) > 1.0e-18 else 0.0
-        i -= 1
-    return answer
 
 
 def _relax(

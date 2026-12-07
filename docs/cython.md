@@ -113,11 +113,17 @@ the loaded module is the `.py` or the `.so`. Best of three, this machine:
 
 | Workload | Pure Python | Cython extension | Ratio |
 | --- | --- | --- | --- |
-| Mesh every chunk of a face-32 globe | 1.074 s | 0.931 s | 1.15× |
-| 20-node resistor ladder, 2000 DC solves | 0.076 s | 0.063 s | 1.21× |
+| Mesh every chunk of a face-32 globe | 1.128 s | 0.980 s | 1.15× |
+| 20-node resistor ladder, 2000 DC solves | 0.114 s | 0.023 s | 5.0× |
 | 80-gate XOR chain, 40 settles | 0.002 s | 0.002 s | no measured difference |
 
-The loops still allocate Python objects (lists, dicts, tuples), so compiling
-them does not turn the solver into a C inner loop. A 15 to 20 percent gain
-on the mesher and the nodal solve is the honest result. The gate settle is
-too small to time. Do not quote a larger speedup from this build.
+The elimination and the quad writer use a flat `array.array`. Cython compiles
+those functions as memoryviews (`numeric.gauss_flat` and `numeric.write_quad`).
+The mesh loop still calls `world.get` and builds corner tuples in Python, so
+the mesher only moves from 1.128 s to 0.980 s. The nodal elimination is the
+part that became a C loop: 0.114 s down to 0.023 s on this machine. The pure
+array indexing is slower than the older list-of-lists solver, which measured
+0.076 s on an earlier run of the same bench, so do not quote the 5× against
+that older number. Against today's pure-Python path the ratio is 5.0×. The
+gate settle is still too small to time. Extensions stay off unless you build
+them. Delete the `.so` files and the import is pure Python again.

@@ -118,6 +118,7 @@ def main() -> None:
                 "magnum_opus/circuits.py",
                 "magnum_opus/analog.py",
                 "magnum_opus/lod.py",
+                "magnum_opus/numeric.py",
             ],
             compiler_directives={
                 "language_level": "3",
