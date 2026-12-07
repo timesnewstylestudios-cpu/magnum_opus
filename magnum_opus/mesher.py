@@ -15,6 +15,7 @@ from __future__ import annotations
 from magnum_opus import materials as M
 from magnum_opus.coords import cell_corner_directions
 from magnum_opus.geom import add, cross, dot, mul, sub
+from magnum_opus.numeric import write_quad, zeros
 
 
 def _flat_corners(u: int, v: int, d: int, block: float, direction: int) -> list[tuple[float, float, float]]:
@@ -118,11 +119,19 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
     """
     face, cu, cv, cd = chunk_key
     cs = world.chunk_size
-    vertices: list[float] = []
-    normals: list[float] = []
-    uvs: list[float] = []
-    colors: list[float] = []
-    indices: list[int] = []
+    # Worst case is every face of every cell. The buffers are flat arrays so
+    # write_quad can be a memoryview loop when Cython compiled this module's
+    # caller... write_quad itself lives in numeric.py, which is the compiled
+    # kernel. Unused tail is sliced off before the lists Ursina wants.
+    cap = cs * cs * cs * 6
+    if cap < 1:
+        cap = 1
+    vx = zeros("d", cap * 12)
+    nxb = zeros("d", cap * 12)
+    uvb = zeros("d", cap * 8)
+    col = zeros("d", cap * 16)
+    ix = zeros("i", cap * 6)
+    nvert = 0
     direction = 0
     # Local bindings for the inner loop.
     get = world.get
@@ -137,6 +146,7 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
     water = M.WATER
 
     def emit_pass(want_water: bool) -> None:
+        nonlocal nvert
         ld = 0
         while ld < cs:
             d = cd * cs + ld
@@ -189,7 +199,26 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
                                 corners = _globe_corners(face, u, v, d, face_size, inner, block, direction)
                             else:
                                 corners = _flat_corners(u, v, d, block, direction)
-                            _emit(vertices, normals, uvs, colors, indices, corners, uv, rgba)
+                            c0, c1, c2, c3 = corners
+                            normal = cross(sub(c1, c0), sub(c2, c0))
+                            nvert = write_quad(
+                                nvert,
+                                vx,
+                                nxb,
+                                uvb,
+                                col,
+                                ix,
+                                c0[0], c0[1], c0[2],
+                                c1[0], c1[1], c1[2],
+                                c2[0], c2[1], c2[2],
+                                c3[0], c3[1], c3[2],
+                                normal[0], normal[1], normal[2],
+                                uv[0][0], uv[0][1],
+                                uv[1][0], uv[1][1],
+                                uv[2][0], uv[2][1],
+                                uv[3][0], uv[3][1],
+                                rgba[0], rgba[1], rgba[2], rgba[3],
+                            )
                         direction += 1
                     lu += 1
                 lv += 1
@@ -198,4 +227,14 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
     # Opaques first, then water, so a single chunk draws the seabed before the surface.
     emit_pass(False)
     emit_pass(True)
-    return vertices, normals, uvs, colors, indices
+    used_v = nvert * 3
+    used_uv = nvert * 2
+    used_c = nvert * 4
+    used_i = nvert * 6 // 4
+    return (
+        list(vx[:used_v]),
+        list(nxb[:used_v]),
+        list(uvb[:used_uv]),
+        list(col[:used_c]),
+        list(ix[:used_i]),
+    )
