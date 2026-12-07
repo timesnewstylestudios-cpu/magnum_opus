@@ -5,6 +5,12 @@ rock, metal, and sand on a small round world, and the long aim is to build,
 from those materials, the devices that explain them: wires, gates, a computer,
 and eventually a model you can check against a textbook.
 
+![Title screen](docs/screenshots/title.png)
+
+![Settings](docs/screenshots/settings.png)
+
+Launching the game opens a title screen: new world (creative or survival, and a seed), load, settings, or quit. Settings are written to the user config directory (`%APPDATA%\MagnumOpus\settings.json` on Windows, `$XDG_CONFIG_HOME/magnum-opus/settings.json` elsewhere). Render distance scales the LOD ring, the full-mesh ring, and the loader disk together. The default, 96 m, is the previous LOD radius, with full meshes at 12 m and the loader disk at 56 m. `--save` still loads that file directly. `--screenshot-dir` still renders the views and exits.
+
 This repository is a playable slice. You can fly a cube-sphere planet, place
 and break real-property blocks, wire boolean and analog circuits (including a
 4-bit adder), package that adder into a chip, smelt ore in survival, and save
@@ -105,7 +111,7 @@ See [docs/cython.md](docs/cython.md).
 | F12 | Stamp the chip CPU as blocks, with eight lamps for the accumulator |
 | - / = | Slower / faster time |
 | [ / ] | While looking at a resistor, divide or multiply its ohms by ten |
-| Escape | Close the terminal, unlock the mouse, then quit |
+| Escape | Pause. Settings, save, or return to the title. Esc again resumes. Inside a terminal, Esc still closes the terminal |
 
 Inside the terminal: type assembly (lowercase is fine), F3 assemble and load, F6 step, F7 run or stop, F4 reset, F1 the counter example, F2 the two-switch adder, F10 switch between the emulator and the chip CPU, F11 lockstep. F12 stamps the chip street under your feet even while the terminal is open. After each step the eight lamps show the accumulator, low bit first, and the chips that opcode uses are drawn brighter. Gamepad Y does what E does. While a program is running, F7 steps a short slice each frame so a lamp on the output can blink.
 
