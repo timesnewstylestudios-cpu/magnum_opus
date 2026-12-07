@@ -11,7 +11,12 @@ import math
 import threading
 
 from magnum_opus import materials as M
-from magnum_opus.analog import AnalogField
+from magnum_opus.analog import (
+    DEFAULT_CAP_FARAD,
+    AnalogField,
+    advance_relaxation,
+    series_resistor_ohms,
+)
 from magnum_opus.circuits import CircuitSim
 from magnum_opus.config import (
     BLOCK_SIZE,
@@ -83,6 +88,7 @@ class World:
         self.device_data: dict[tuple, dict] = {}
         self.terminal_masks: dict[tuple, int] = {}
         self.cpu_lamps: dict[tuple, bool] = {}
+        self.rc_rising: dict[tuple, int] = {}
         self._columns: dict[tuple, list[int]] = {}
         self.dirty_chunks: set[tuple] = set()
         self.circuit = CircuitSim(self.step)
@@ -191,9 +197,11 @@ class World:
                 self.aux[pos] = aux
             else:
                 self.aux.pop(pos, None)
-            kept = (M.RESISTOR, M.TERMINAL, M.FURNACE, M.WORKBENCH, M.CHIP)
+            kept = (M.RESISTOR, M.TERMINAL, M.FURNACE, M.WORKBENCH, M.CHIP, M.CAPACITOR)
             if mat == M.RESISTOR and pos not in self.device_data:
                 self.device_data[pos] = {"ohms": 1000.0}
+            elif mat == M.CAPACITOR and pos not in self.device_data:
+                self.device_data[pos] = {"farad": DEFAULT_CAP_FARAD, "volts": 0.0, "charging": 1}
             elif mat == M.TERMINAL and "source" not in self.device_data.get(pos, {}):
                 self.device_data[pos] = {"source": COUNTER_TO_LAMPS, "port_base": 0, "cursor": 0}
             elif mat == M.FURNACE and pos not in self.device_data:
@@ -243,6 +251,16 @@ class World:
                 continue
             facing, state, roll = unpack_aux(self.aux.get(pos, 0))
             self.circuit.place(pos, kind, facing=facing, roll=roll, state=state)
+        for pos, mat in self.edits.items():
+            if M.circuit_kind(mat) != "capacitor":
+                continue
+            if series_resistor_ohms(self, pos) is None:
+                continue
+            facing, _state, roll = unpack_aux(self.aux.get(pos, 0))
+            charging = 1 if self.device_data.get(pos, {}).get("charging", 1) else 0
+            # A huge period so the digital tick does not flip this source.
+            # tick_rc owns the level.
+            self.circuit.place(pos, "clock", facing=facing, roll=roll, state=charging, period=10**9)
         self.circuit.rebuild()
         live = len(self.circuit.live_gates)
         if live > self.sim_budget:
@@ -283,6 +301,68 @@ class World:
         data["ohms"] = ohms
         self.resync_circuit()
         return ohms
+
+    def adjust_capacitor(self, pos: tuple, factor: float) -> float | None:
+        if self.get(pos) != M.CAPACITOR:
+            return None
+        data = self.device_data.setdefault(pos, {"farad": DEFAULT_CAP_FARAD, "volts": 0.0, "charging": 1})
+        farad = float(data.get("farad", DEFAULT_CAP_FARAD)) * factor
+        if farad < 1.0e-12:
+            farad = 1.0e-12
+        if farad > 10.0:
+            farad = 10.0
+        data["farad"] = farad
+        self.resync_circuit()
+        return farad
+
+    def tick_rc(self, dt: float) -> int:
+        """Integrate every capacitor that has a series resistor. Returns rising edges."""
+        self.rc_rising = {}
+        total = 0
+        for pos, mat in list(self.edits.items()):
+            if mat != M.CAPACITOR:
+                continue
+            ohms = series_resistor_ohms(self, pos)
+            if ohms is None:
+                continue
+            data = self.device_data.setdefault(pos, {"farad": DEFAULT_CAP_FARAD, "volts": 0.0, "charging": 1})
+            volts, charging, edges = advance_relaxation(
+                float(data.get("volts", 0.0)),
+                bool(data.get("charging", 1)),
+                ohms,
+                float(data.get("farad", DEFAULT_CAP_FARAD)),
+                dt,
+            )
+            data["volts"] = volts
+            data["charging"] = 1 if charging else 0
+            self.rc_rising[pos] = edges
+            total += edges
+            self.circuit.set_clock(pos, 1 if charging else 0, settle=True)
+        return total
+
+    def rc_edges_for(self, terminal_pos: tuple) -> int:
+        """Rising edges of RC clocks wired to this terminal, this tick."""
+        total = 0
+        seen: set[tuple] = set()
+        direction = 0
+        while direction < 6:
+            nxt = self.step(terminal_pos, direction)
+            direction += 1
+            if nxt is None:
+                continue
+            if self.get(nxt) == M.CAPACITOR and nxt not in seen:
+                seen.add(nxt)
+                total += self.rc_rising.get(nxt, 0)
+                continue
+            net = self.circuit.wire_net.get(nxt)
+            if net is None:
+                continue
+            for kind, ident in self.circuit.net_drivers.get(net, []):
+                if kind != "source" or ident in seen or self.get(ident) != M.CAPACITOR:
+                    continue
+                seen.add(ident)
+                total += self.rc_rising.get(ident, 0)
+        return total
 
     def lamp_lit(self, pos: tuple) -> bool:
         if self.get(pos) != M.LAMP:

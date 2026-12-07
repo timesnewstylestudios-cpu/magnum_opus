@@ -42,6 +42,12 @@ NMOS_ROFF = 1.0e7
 # so the equivalent resistance scales as 1 / overdrive^2.
 NMOS_RON_OVERDRIVE = 4.0
 DEFAULT_RESISTOR_OHM = 1000.0
+# A marked 330 µF electrolytic, not the capacitance of the 1 m voxel.
+# ε0 * 1 m² / 1 m is about 8.85 pF, which finishes inside one sim tick.
+DEFAULT_CAP_FARAD = 330.0e-6
+RC_V_LOW = 1.0
+RC_V_HIGH = 4.0
+RC_V_SUPPLY = 5.0
 
 
 def trace_resistance(resistivity_ohm_m: float, length_m: float = 1.0, area_m2: float = TRACE_AREA_M2) -> float:
@@ -138,6 +144,92 @@ def run_rc_clock(
         t += dt
         n += 1
     return samples, flips
+
+
+def _seconds_until(volts: float, thresh: float, target: float, tau: float) -> float | None:
+    """Time for an exponential from ``volts`` toward ``target`` to reach ``thresh``."""
+    if tau <= 0.0:
+        return None
+    den = volts - target
+    num = thresh - target
+    if den == 0.0:
+        return None
+    ratio = num / den
+    if ratio <= 0.0 or ratio >= 1.0:
+        return None
+    return -tau * math.log(ratio)
+
+
+def advance_relaxation(
+    volts: float,
+    charging: bool,
+    r_ohm: float,
+    c_farad: float,
+    dt: float,
+    v_low: float = RC_V_LOW,
+    v_high: float = RC_V_HIGH,
+    v_supply: float = RC_V_SUPPLY,
+) -> tuple[float, bool, int]:
+    """Advance the relaxation oscillator by ``dt``.
+
+    Charges toward ``v_supply`` and flips at ``v_high``. Discharges toward 0 V
+    and flips at ``v_low``. Returns ``(volts, charging, rising_edges)``. A
+    rising edge is the flip onto the charging half. Whole periods are skipped
+    in closed form, so a fast RC does not loop once per half-cycle. The
+    capacitor is not part of the DC matrix: this is the transient on its own.
+    """
+    charging = bool(charging)
+    volts = float(volts)
+    if dt <= 0.0:
+        return volts, charging, 0
+    if r_ohm <= 0.0 or c_farad <= 0.0:
+        return (v_supply if charging else 0.0), charging, 0
+    tau = r_ohm * c_farad
+    t_up = _seconds_until(v_low, v_high, v_supply, tau)
+    t_down = _seconds_until(v_high, v_low, 0.0, tau)
+    period = (t_up + t_down) if t_up is not None and t_down is not None else None
+    edges = 0
+    steps = 0
+    while dt > 1.0e-15 and steps < 64:
+        steps += 1
+        target = v_supply if charging else 0.0
+        thresh = v_high if charging else v_low
+        past = (charging and volts >= thresh) or ((not charging) and volts <= thresh)
+        if past:
+            volts = thresh
+            charging = not charging
+            if charging:
+                edges += 1
+            continue
+        t_cross = _seconds_until(volts, thresh, target, tau)
+        if t_cross is None or t_cross > dt:
+            return step_rc(volts, target, r_ohm, c_farad, dt), charging, edges
+        volts = thresh
+        dt -= t_cross
+        charging = not charging
+        if charging:
+            edges += 1
+        if period is not None and period > 0.0 and volts in (v_low, v_high) and dt >= period:
+            cycles = int(dt / period)
+            if cycles > 100000:
+                cycles = 100000
+            edges += cycles
+            dt -= cycles * period
+    return volts, charging, edges
+
+
+def series_resistor_ohms(world, pos: tuple) -> float | None:
+    """Ohms of the resistor on the capacitor's facing axis, if one is there."""
+    facing = world.aux.get(pos, 0) & 7
+    for direction in (facing, OPPOSITE[facing]):
+        nxt = world.step(pos, direction)
+        if nxt is None or world.get(nxt) != M.RESISTOR:
+            continue
+        ohms = float(world.device_data.get(nxt, {}).get("ohms", DEFAULT_RESISTOR_OHM))
+        if ohms <= 0.0:
+            ohms = DEFAULT_RESISTOR_OHM
+        return ohms
+    return None
 
 
 def rc_half_period(r_ohm: float, c_farad: float, v_start: float, v_end: float, v_supply: float) -> float:

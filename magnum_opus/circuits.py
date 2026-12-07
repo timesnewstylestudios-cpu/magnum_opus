@@ -160,6 +160,22 @@ class CircuitSim:
         self._dirty = True
         self._settled = False
 
+    def set_clock(self, pos: tuple, value: int, settle: bool = True) -> None:
+        """Drive a clock source from outside. The period counter is not used."""
+        self.ensure()
+        comp = self.components.get(pos)
+        if comp is None or comp.kind != CLOCK:
+            return
+        new = 1 if value else 0
+        if comp.state == new:
+            return
+        comp.state = new
+        comp.tick_acc = 0
+        self.net_cache.clear()
+        self._settled = False
+        if settle:
+            self.settle(seeds=self.source_consumers.get(pos, []))
+
     def set_switch(self, pos: tuple, value: int, settle: bool = True) -> None:
         self.ensure()
         comp = self.components[pos]
