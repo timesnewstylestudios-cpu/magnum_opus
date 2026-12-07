@@ -80,6 +80,15 @@ One step evaluates about 6400 of those gates (the decoder, the read mux, and
 the selected byte, not every idle latch). On this machine that is about 400
 steps per second. `measure_chip_cpu` prints the number you should quote.
 
+## Placed gates
+
+`stamp_latch` puts the four-gate mux latch into the world as real blocks.
+The world circuit simulator evaluates them. All 8 rows of q, d, and enable
+match `qn = (en AND d) OR ((NOT en) AND q)`. Removing the wire between the
+enabled AND and the OR turns the lamp off for the row that should be on.
+That is one bit. The 14,088-gate RAM is still evaluated inside the terminal,
+not as voxels.
+
 ## Walkable street
 
 F12 stamps the same chips into the world as blocks you can walk along:
