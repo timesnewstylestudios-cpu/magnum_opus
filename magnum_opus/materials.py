@@ -95,6 +95,10 @@ COPPER_PICK = 49
 IRON_PICK = 50
 CAPACITOR = 51
 WHEAT = 52
+ELECTRON_MICROSCOPE = 53
+MULTIMETER = 54
+OSCILLOSCOPE = 55
+SPECTROMETER = 56
 
 MATERIALS: dict[int, Material] = {}
 
@@ -432,6 +436,30 @@ _add(_m(
         "Ripe is 20 g, 304.6 kJ. E eats it. Nothing makes you eat."
     ),
 ))
+_add(_m(
+    id=ELECTRON_MICROSCOPE, key="microscope", name="Electron microscope", category="tool", formula="instrument",
+    density_kg_m3=2000, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=None,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(180, 190, 210),
+    blurb="Reports the crystal cell of the block you are looking at, in picometres. It does not place a voxel.",
+))
+_add(_m(
+    id=MULTIMETER, key="multimeter", name="Multimeter", category="tool", formula="instrument",
+    density_kg_m3=2000, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=None,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(40, 40, 40),
+    blurb="Volts and amperes from the solver, and the marked ohms of a resistor.",
+))
+_add(_m(
+    id=OSCILLOSCOPE, key="oscilloscope", name="Oscilloscope", category="tool", formula="instrument",
+    density_kg_m3=2000, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=None,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(20, 80, 40),
+    blurb="A short trace of the solver voltage at the block you are looking at.",
+))
+_add(_m(
+    id=SPECTROMETER, key="spectrometer", name="Spectrometer", category="tool", formula="instrument",
+    density_kg_m3=2000, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=None,
+    solid=False, opaque=False, replaceable=True, circuit="", rgb=(80, 40, 120),
+    blurb="One published edge for the block, where this table has one. Not a full spectrum.",
+))
 
 
 BY_KEY = {mat.key: mat for mat in MATERIALS.values()}
@@ -446,6 +474,7 @@ PALETTE_PAGES: list[list[int]] = [
     [GATE_NAND, GATE_AND, GATE_OR, GATE_NOT, GATE_XOR, TERMINAL, BATTERY, RESISTOR, NMOS],
     [PMOS, PROBE, FURNACE, WORKBENCH, CHIP, PHOSPHORUS, BORON, N_SILICON, P_SILICON],
     [WOOD_PICK, STONE_PICK, COPPER_PICK, IRON_PICK, CAPACITOR, WHEAT],
+    [ELECTRON_MICROSCOPE, MULTIMETER, OSCILLOSCOPE, SPECTROMETER],
 ]
 
 

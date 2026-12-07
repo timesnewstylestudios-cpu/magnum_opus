@@ -37,8 +37,12 @@ from magnum_opus.materials import (
     CAPACITOR,
     FURNACE,
     PALETTE_PAGES,
+    ELECTRON_MICROSCOPE,
+    MULTIMETER,
+    OSCILLOSCOPE,
     PROBE,
     RESISTOR,
+    SPECTROMETER,
     SWITCH,
     TERMINAL,
     WHEAT,
@@ -157,6 +161,9 @@ class Client:
         self.library = None
         self.shot_caption = ""
         self.body = None
+        from magnum_opus.instruments import Scope
+
+        self.scope = Scope()
         self.settings = load_settings()
         self.menu = Menu(self.settings, seed=getattr(args, "seed", DEFAULT_SEED), survival=bool(getattr(args, "survival", False)))
         self.menu_bg = None
@@ -683,6 +690,7 @@ void main() {
             self.body.tick(dt, self._air_c())
         self._run_terminal()
         self._tick_plants(dt)
+        self._sample_scope()
         self._flush_meshes()
         self._stream(dt)
         self._sky()
@@ -771,6 +779,41 @@ void main() {
             if self.lamp_cache.get(pos) != lit:
                 self.lamp_cache[pos] = lit
                 self.world.dirty_chunks.add(self.world.chunk_key(pos))
+
+    def _sample_scope(self) -> None:
+        if self.world is None or self._selected() != OSCILLOSCOPE:
+            return
+        hit = self._ray()
+        if hit is None:
+            return
+        volts = self.world.analog.voltage.get(hit[0])
+        if volts is None:
+            return
+        self.scope.sample(self.world.time_s, volts)
+
+    def _instrument_line(self) -> str:
+        if self.world is None:
+            return ""
+        sel = self._selected()
+        hit = self._ray()
+        if hit is None:
+            return ""
+        mat = self.world.get(hit[0])
+        if sel == ELECTRON_MICROSCOPE:
+            from magnum_opus.instruments import microscope
+
+            return microscope(mat)
+        if sel == MULTIMETER:
+            from magnum_opus.instruments import multimeter
+
+            return multimeter(self.world, hit[0])
+        if sel == OSCILLOSCOPE:
+            return self.scope.text()
+        if sel == SPECTROMETER:
+            from magnum_opus.instruments import spectrometer
+
+            return spectrometer(mat)
+        return ""
 
     def _tick_plants(self, dt: float) -> None:
         """Plants follow the sun clock. The body stays on wall-clock dt."""
@@ -1146,6 +1189,9 @@ void main() {
             hit = self._ray()
             if hit is not None:
                 lines.append(self._probe_text(hit[0]))
+        reading = self._instrument_line()
+        if reading:
+            lines.append(reading)
         if self.message_t > 0 and self.message:
             lines.append(self.message)
         if self.encyclopedia:
