@@ -275,6 +275,35 @@ def read_summary(path: Path, stamp: int, count: int) -> tuple[list[int], list[in
     return mats, heights
 
 
+def _max_depth(world, face: int, cells: tuple) -> int:
+    best = -1
+    for u, v in cells:
+        if u < 0 or v < 0 or u >= world.face_size or v >= world.face_size:
+            continue
+        level = world.surface_depth(face, u, v)
+        if level > best:
+            best = level
+    return best
+
+
+def _neighbor_floor(world, face: int, iu: int, iv: int, u0: int, v0: int, cs: int, level: int) -> int:
+    """Lowest neighbour ground at a chunk-edge corner, or this rectangle's height."""
+    floors = []
+    if iu == u0:
+        floors.append(_max_depth(world, face, ((iu - 1, iv), (iu - 1, iv - 1))))
+    if iu == u0 + cs:
+        floors.append(_max_depth(world, face, ((iu, iv), (iu, iv - 1))))
+    if iv == v0:
+        floors.append(_max_depth(world, face, ((iu, iv - 1), (iu - 1, iv - 1))))
+    if iv == v0 + cs:
+        floors.append(_max_depth(world, face, ((iu, iv), (iu - 1, iv))))
+    floor = level
+    for value in floors:
+        if 0 <= value < floor:
+            floor = value
+    return floor
+
+
 def _rect_corners(world, face: int, u: int, v: int, du: int, dv: int, radius: float):
     if world.mode != "globe":
         block = world.block_size
@@ -365,12 +394,14 @@ def mesh_heightfield(
         vv = v0 + y * factor
         du = w * factor
         dv = h * factor
+        # Each corner uses the columns that meet there, not this rectangle's
+        # single height. The neighbour chunk computes the same corners.
+        # The top stays one height, so a tree does not tent the rectangle.
+        # The skirt, not the top, closes the step down to the neighbour.
         if world.mode == "globe":
             radius = world.inner_radius + (level + 1) * world.block_size
-            low = radius - skirt
         else:
             radius = (level + 1) * world.block_size
-            low = radius - skirt
         top = _rect_corners(world, face, uu, vv, du, dv, radius)
         _emit(vertices, normals, uvs, colors, indices, top, uv, rgba)
         # Border edges only: 0 is -V, 1 is +U, 2 is +V, 3 is -U.
@@ -385,13 +416,24 @@ def mesh_heightfield(
             border.append(3)
         if not border:
             continue
-        if world.mode == "globe":
-            dropped = []
-            for corner in top:
-                direction = normalize(corner)
+        points = ((uu, vv), (uu + du, vv), (uu + du, vv + dv), (uu, vv + dv))
+        dropped = []
+        i = 0
+        while i < 4:
+            # The neighbour on the far side of this edge. Drop to its ground
+            # when it is lower. The lower chunk keeps only the short lip.
+            floor = _neighbor_floor(world, face, points[i][0], points[i][1], u0, v0, cs, level)
+            drop = (level - floor) * world.block_size
+            if drop < skirt:
+                drop = skirt
+            if world.mode == "globe":
+                direction = normalize(top[i])
+                low = radius - drop
                 dropped.append(mul(direction, low))
-        else:
-            dropped = [(c[0], low, c[2]) for c in top]
+            else:
+                corner = top[i]
+                dropped.append((corner[0], corner[1] - drop, corner[2]))
+            i += 1
         lip = (rgba[0] * 0.85, rgba[1] * 0.85, rgba[2] * 0.85, 1.0)
         for edge in border:
             nxt = (edge + 1) % 4

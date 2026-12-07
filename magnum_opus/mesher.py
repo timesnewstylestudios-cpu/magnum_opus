@@ -134,28 +134,36 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
     block = world.block_size
     lamp_id = M.LAMP
     air = M.AIR
-    ld = 0
-    while ld < cs:
-        d = cd * cs + ld
-        if d >= depth:
-            break
-        lv = 0
-        while lv < cs:
-            v = cv * cs + lv
-            if v >= face_size:
+    water = M.WATER
+
+    def emit_pass(want_water: bool) -> None:
+        ld = 0
+        while ld < cs:
+            d = cd * cs + ld
+            if d >= depth:
                 break
-            lu = 0
-            while lu < cs:
-                u = cu * cs + lu
-                if u >= face_size:
+            lv = 0
+            while lv < cs:
+                v = cv * cs + lv
+                if v >= face_size:
                     break
-                pos = (face, u, v, d)
-                mat = get(pos)
-                # Water is translucent: it hides faces behind it, and it is drawn itself.
-                if mat != air and (M.is_opaque(mat) or mat == M.WATER):
+                lu = 0
+                while lu < cs:
+                    u = cu * cs + lu
+                    if u >= face_size:
+                        break
+                    pos = (face, u, v, d)
+                    mat = get(pos)
+                    if want_water:
+                        if mat != water:
+                            lu += 1
+                            continue
+                    elif mat == air or mat == water or not M.is_opaque(mat):
+                        lu += 1
+                        continue
                     tile = tile_of.get(mat, 0)
                     rgba = (1.0, 1.0, 1.0, 1.0)
-                    if mat == M.WATER:
+                    if mat == water:
                         rgba = (0.65, 0.82, 0.95, 0.45)
                     if mat == lamp_id and world.lamp_lit(pos):
                         tile = lamp_on_tile
@@ -167,7 +175,15 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
                     while direction < 6:
                         nxt = step(pos, direction)
                         nxt_mat = air if nxt is None else get(nxt)
-                        hides = nxt is not None and (M.is_opaque(nxt_mat) or nxt_mat == M.WATER)
+                        if want_water:
+                            # The solid face on the other side of this plane is
+                            # already in the mesh. Drawing the water face too
+                            # would fight it. Water against air stays.
+                            hides = nxt is not None and (M.is_opaque(nxt_mat) or nxt_mat == water)
+                        else:
+                            # Water does not hide the solid. The seabed shows
+                            # through the translucent surface.
+                            hides = nxt is not None and M.is_opaque(nxt_mat)
                         if not hides:
                             if globe:
                                 corners = _globe_corners(face, u, v, d, face_size, inner, block, direction)
@@ -175,7 +191,11 @@ def mesh_chunk(world, chunk_key: tuple, tile_of: dict[int, int], tiles_x: int, t
                                 corners = _flat_corners(u, v, d, block, direction)
                             _emit(vertices, normals, uvs, colors, indices, corners, uv, rgba)
                         direction += 1
-                lu += 1
-            lv += 1
-        ld += 1
+                    lu += 1
+                lv += 1
+            ld += 1
+
+    # Opaques first, then water, so a single chunk draws the seabed before the surface.
+    emit_pass(False)
+    emit_pass(True)
     return vertices, normals, uvs, colors, indices
