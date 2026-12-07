@@ -55,6 +55,13 @@ paying the recipe. Hunger is not a quest. The survival HUD shows the air
 temperature of the column you are in, body temperature, and how many hours
 the energy store has left.
 
+Wheat is a few leaves in the block: 0.05 m², 2% of 1000 W/m², so 1 W in
+full sun, and only while the block under it is dirt and a face touches
+water. Ripe is 20 g at 15.23 kJ/g, 304.6 kJ. E eats a ripe plant and the
+joules go into the store. An unripe plant is left alone. Nothing makes you
+eat, and an empty store still does not stop you. Growth follows the sun
+clock (`dt` times the time scale). The body still uses wall-clock seconds.
+
 ## Heat and the store
 
 Air temperature is 300 K on the equator at sea level and 255 K at the pole,
