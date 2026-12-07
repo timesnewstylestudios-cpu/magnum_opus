@@ -14,10 +14,12 @@ come back from the cache.
 | Next band | Summary downsampled 2×, greedy-meshed. These are requested after the far ring. |
 | Farther, out to the limb | 4×, then 8×. The far ring is built first so the horizon is up before the near chunks finish. |
 
-Each coarse rectangle grows a short skirt down the radial so a finer
-neighbour does not leave a slit. Full chunks are not greedy-merged: on the
-globe the quads are not coplanar. The heightfield is, at the scale of a
-downsampled cell, one radial height, so greedy merge is safe there.
+The coarse top stays one height, so a tree does not tent the rectangle.
+On a chunk border the skirt drops to the neighbour's ground when that
+ground is lower, and otherwise only 0.2 m. The normal is the wall's own
+cross product. A 2× ring against a 4× ring can still leave a sliver where
+the coarser edge is one straight segment and the finer edge bends. Full
+chunks are not greedy-merged: on the globe those quads are not coplanar.
 
 ## Culling
 

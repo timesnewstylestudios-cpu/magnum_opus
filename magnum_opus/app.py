@@ -554,7 +554,21 @@ void main() {
         try:
             from panda3d.core import TransparencyAttrib
 
-            entity.setTransparency(TransparencyAttrib.MAlpha)
+            translucent = False
+            sample = 3
+            while sample < len(colors):
+                if colors[sample] < 0.99:
+                    translucent = True
+                    break
+                sample += 4
+            if translucent:
+                # Water after the opaque chunks. Depth write stays on so the
+                # surface still occludes what is behind it.
+                entity.setTransparency(TransparencyAttrib.MAlpha)
+                entity.setBin("transparent", 10)
+                entity.setDepthWrite(True)
+            else:
+                entity.setBin("opaque", 0)
         except Exception:
             pass
         self.chunks[key] = entity
