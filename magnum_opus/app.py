@@ -29,6 +29,8 @@ from magnum_opus.coords import DIR_NAMES
 from magnum_opus.flight import Flyer
 from magnum_opus.geom import add, dot, length, mul, normalize, sub
 from magnum_opus.input_map import GAMEPAD_BUTTONS, apply_deadzone, trigger_down
+from magnum_opus.menu import Menu, list_saves, menu_png
+from magnum_opus.settings import load_settings, radii_for, save_settings
 from magnum_opus.inventory import Inventory
 from magnum_opus.materials import (
     AIR,
@@ -153,24 +155,269 @@ class Client:
         self.library = None
         self.shot_caption = ""
         self.body = None
+        self.settings = load_settings()
+        self.menu = Menu(self.settings, seed=getattr(args, "seed", DEFAULT_SEED), survival=bool(getattr(args, "survival", False)))
+        self.menu_bg = None
+        self.menu_text = None
 
     def bootstrap(self) -> None:
-        self._load_world()
+        self.settings = load_settings()
+        self.menu = Menu(self.settings, seed=self.args.seed, survival=bool(self.args.survival))
+        self.menu.saves = list_saves(Path(SAVE_DIR_NAME))
         self._build_texture()
         self._build_shader()
-        self.streamer = ChunkStreamer(
-            self.world, self.tile_of, TILES_X, TILES_Y, self.lamp_tile, background=not self.args.screenshot_dir
-        )
         self._build_hud()
-        eye, heading = self.world.spawn_pose()
-        self.flyer = Flyer(eye, heading, pitch=-0.15, flying=True)
-        self._warm_view(eye, limit=16)
-        if not self.args.screenshot_dir:
-            self.mouse.locked = True
+        self._build_menu()
+        self._apply_settings()
+        if self.args.screenshot_dir or self.args.save:
+            self._load_world()
+            self._finish_world()
+            if self.args.screenshot_dir:
+                self.menu.screen = "title"
+                self.menu.stack = ["title"]
+                self._show_menu()
+            else:
+                self.menu.screen = "play"
+                self.menu.stack = []
+                self._hide_menu()
+                self.mouse.locked = True
+        else:
+            self.menu.screen = "title"
+            self.menu.stack = ["title"]
+            self._show_menu()
+            self.mouse.locked = False
         self.driver = self.Entity(ignore_paused=True)
         self.driver.update = self._update
         self.driver.input = self._input
+        if self.world is not None and self.menu.screen == "play":
+            self._say("Survival. G toggles creative. H toggles help." if self.world.survival else "Creative mode. G toggles survival. H toggles help.")
+
+    def _finish_world(self) -> None:
+        assert self.world is not None
+        self.world.sim_budget = int(self.settings.sim_budget)
+        if self.streamer is not None:
+            self.streamer.close()
+        for entity in list(self.chunks.values()):
+            self.destroy(entity)
+        self.chunks.clear()
+        self.streamer = ChunkStreamer(
+            self.world, self.tile_of, TILES_X, TILES_Y, self.lamp_tile, background=not self.args.screenshot_dir
+        )
+        self.streamer.apply_radii(radii_for(self.settings.render_distance))
+        eye, heading = self.world.spawn_pose()
+        self.flyer = Flyer(eye, heading, pitch=-0.15, flying=True)
+        self._warm_view(eye, limit=16)
+
+    def _leave_world(self) -> None:
+        if self.terminal_session is not None:
+            self._close_terminal()
+        if self.streamer is not None:
+            self.streamer.close()
+            self.streamer = None
+        for entity in list(self.chunks.values()):
+            self.destroy(entity)
+        self.chunks.clear()
+        self.world = None
+        self.flyer = None
+        self.body = None
+        self.workbench_pos = None
+
+    def _apply_settings(self) -> None:
+        item = self.settings.clamped()
+        self.settings.render_distance = item.render_distance
+        self.settings.fov = item.fov
+        self.settings.mouse_sensitivity = item.mouse_sensitivity
+        self.settings.gamepad = item.gamepad
+        self.settings.sim_budget = item.sim_budget
+        self.settings.fullscreen = item.fullscreen
+        self.camera.fov = self.settings.fov
+        if self.world is not None:
+            self.world.sim_budget = int(self.settings.sim_budget)
+        if self.streamer is not None:
+            self.streamer.apply_radii(radii_for(self.settings.render_distance))
+        if not self.args.screenshot_dir:
+            try:
+                self.window.fullscreen = bool(self.settings.fullscreen)
+            except Exception:
+                pass
+
+    def _build_menu(self) -> None:
+        # The menu is drawn with the same Text node as the HUD. A second
+        # Text, and an untextured UI quad, both screenshot as a flat colour
+        # in the offscreen window. The shot files are written from menu_png.
+        self.menu_panels = []
+        self.menu_bg = None
+        self.menu_text = None
+        self._menu_stamp = ""
+
+    def _show_menu(self) -> None:
+        for panel in getattr(self, "menu_panels", []):
+            panel.enabled = False
+        if self.menu_text is not None:
+            self.menu_text.enabled = False
+        if self.crosshair is not None:
+            self.crosshair.enabled = False
+        if self.hud_text is not None:
+            self.hud_text.enabled = False
+        for slot in self.hud_slots:
+            slot.enabled = False
+        self._refresh_menu()
+
+    def _hide_menu(self) -> None:
+        for panel in getattr(self, "menu_panels", []):
+            panel.enabled = False
+        if self.menu_text is not None:
+            self.menu_text.enabled = False
+        if self.crosshair is not None:
+            self.crosshair.enabled = True
+        if self.hud_text is not None:
+            self.hud_text.enabled = True
+        for slot in self.hud_slots:
+            slot.enabled = True
+
+    def _refresh_menu(self) -> None:
+        if self.hud_text is None or self.menu.screen == "play":
+            return
+        self.hud_text.enabled = True
+        self.hud_text.position = (-0.55, 0.34)
+        self.hud_text.scale = 1
+        self.hud_text.color = self.color.rgba(236, 242, 220, 255)
+        self.hud_text.text = self.menu.panel_text()
+
+    def _write_menu_shot(self, path: Path) -> None:
+        """Write the menu image. The offscreen window drops UI text."""
+        import io
+
+        from PIL import Image
+
+        panel = Image.open(io.BytesIO(menu_png(self.menu.panel_text()))).convert("RGB")
+        canvas = Image.new("RGB", (1280, 720), (6, 10, 14))
+        fitted = panel.copy()
+        fitted.thumbnail((1200, 680), Image.Resampling.NEAREST)
+        canvas.paste(fitted, ((1280 - fitted.width) // 2, (720 - fitted.height) // 2))
+        canvas.save(path)
+        print("screenshot", path)
+
+    def _begin_new_world(self) -> None:
+        from magnum_opus.physiology import Body
+
+        mode = "flat" if self.args.flat else "globe"
+        self.world = World(seed=int(self.menu.seed), mode=mode)
+        self.world.time_scale = self.args.time_scale
+        self.world.survival = bool(self.menu.survival)
+        self._pending_player = None
+        self.inventory.creative = not self.world.survival
+        self.inventory.counts = {}
+        self.body = Body()
+        self._finish_world()
+        self.menu.screen = "play"
+        self.menu.stack = []
+        self._hide_menu()
+        if not self.args.screenshot_dir:
+            self.mouse.locked = True
         self._say("Survival. G toggles creative. H toggles help." if self.world.survival else "Creative mode. G toggles survival. H toggles help.")
+
+    def _begin_load(self, name: str) -> None:
+        path = Path(SAVE_DIR_NAME) / name
+        try:
+            state = loads(path.read_bytes())
+            self.world, player = world_from_state(state)
+        except (OSError, SaveError) as exc:
+            self._say(str(exc))
+            return
+        self._pending_player = player
+        self.inventory.creative = not self.world.survival
+        self.inventory.counts = dict(self.world.item_counts)
+        from magnum_opus.physiology import Body
+
+        self.body = Body()
+        if "energy_j" in player:
+            self.body.energy_j = float(player["energy_j"])
+            self.body.temp_c = float(player.get("body_c", self.body.temp_c))
+        self._finish_world()
+        self.menu.screen = "play"
+        self.menu.stack = []
+        self._hide_menu()
+        if not self.args.screenshot_dir:
+            self.mouse.locked = True
+        self._say(f"Loaded {path.name}")
+
+    def _open_pause(self) -> None:
+        self.menu.open_pause()
+        self.mouse.locked = False
+        self._show_menu()
+
+    def _menu_action(self, action: str) -> None:
+        if action == "quit":
+            self.application.quit()
+        elif action == "start":
+            self._begin_new_world()
+        elif action == "resume":
+            self._hide_menu()
+            if not self.args.screenshot_dir:
+                self.mouse.locked = True
+        elif action == "save-world":
+            if self.world is not None:
+                self._save()
+        elif action == "to-title":
+            self._leave_world()
+            self._show_menu()
+        elif action == "load-file":
+            self._begin_load(self.menu.chosen_save)
+        elif action == "refresh-saves":
+            self.menu.saves = list_saves(Path(SAVE_DIR_NAME))
+        elif action in ("changed", "back"):
+            self._apply_settings()
+            save_settings(self.settings)
+        self._refresh_menu()
+
+    def _menu_key(self, key: str) -> None:
+        menu = self.menu
+        if key in ("up arrow", "w"):
+            menu.move(-1)
+        elif key in ("down arrow", "s"):
+            menu.move(1)
+        elif key in ("left arrow", "a", "[", "left bracket"):
+            menu.adjust(-1 if key not in ("[", "left bracket") else -2)
+            self._apply_settings()
+        elif key in ("right arrow", "d", "]", "right bracket"):
+            menu.adjust(1 if key not in ("]", "right bracket") else 2)
+            self._apply_settings()
+        elif key in ("enter", "space"):
+            self._menu_action(menu.activate())
+        elif key == "escape":
+            if menu.screen == "pause":
+                self._menu_action("resume")
+            elif menu.screen != "title":
+                self._menu_action(menu.back())
+        elif key == "backspace":
+            menu.backspace_seed()
+        elif len(key) == 1 and key.isdigit():
+            menu.type_digit(key)
+        self._refresh_menu()
+
+    def _menu_frame(self) -> None:
+        pad = self._gamepad(dispatch=False)
+        if pad is not None:
+            for action in pad["edges"]:
+                if action == "time_faster":
+                    self.menu.move(-1)
+                elif action == "time_slower":
+                    self.menu.move(1)
+                elif action == "palette_prev":
+                    self.menu.adjust(-1)
+                    self._apply_settings()
+                elif action == "palette_next":
+                    self.menu.adjust(1)
+                    self._apply_settings()
+                elif action == "radial_out":
+                    self._menu_action(self.menu.activate())
+                elif action == "radial_in":
+                    if self.menu.screen == "pause":
+                        self._menu_action("resume")
+                    else:
+                        self._menu_action(self.menu.back())
+        self._refresh_menu()
 
     def _load_world(self) -> None:
         if self.args.save:
@@ -397,6 +644,9 @@ void main() {
         if self.args.screenshot_dir:
             self._screenshot_frame()
             return
+        if self.menu.screen != "play" or self.world is None or self.flyer is None:
+            self._menu_frame()
+            return
         self._play_frame()
 
     def _play_frame(self) -> None:
@@ -438,8 +688,10 @@ void main() {
             mx += pad["yaw"] * 1.6 * dt * 60.0
             my += pad["pitch"] * 1.6 * dt * 60.0
         # Ursina reports mouse velocity in a window fraction. Scale to radians.
-        yaw = -mx * math.radians(70)
-        pitch = my * math.radians(70)
+        # Sensitivity 90 is the previous fixed scale.
+        scale = self.settings.mouse_sensitivity / 90.0
+        yaw = -mx * math.radians(70) * scale
+        pitch = my * math.radians(70) * scale
         self.flyer.look(yaw, pitch, up)
 
     def _move(self, dt: float) -> None:
@@ -771,6 +1023,9 @@ void main() {
         return 0
 
     def _hud(self) -> None:
+        if self.menu.screen != "play":
+            self._refresh_menu()
+            return
         assert self.world is not None and self.flyer is not None
         mat = get_material(self._selected())
         hours, minutes, _seconds = clock_hms(self.world.time_s)
@@ -934,6 +1189,9 @@ void main() {
         self.world.set_block(prev, mat, facing=facing, roll=self.roll, state=0)
 
     def _input(self, key: str) -> None:
+        if self.menu.screen != "play":
+            self._menu_key(key)
+            return
         if self.terminal_session is not None and self._terminal_key(key):
             return
         if key in [str(i) for i in range(1, 10)]:
@@ -972,10 +1230,7 @@ void main() {
         elif key == "h":
             self.help_on = not self.help_on
         elif key == "escape":
-            if self.mouse.locked:
-                self.mouse.locked = False
-            else:
-                self.application.quit()
+            self._open_pause()
         elif key == "left mouse down" and not self.mouse.locked and not self.args.screenshot_dir:
             self.mouse.locked = True
         elif key in ("f5",):
@@ -1034,7 +1289,9 @@ void main() {
         elif action == "palette_next":
             self.page = (self.page + 1) % len(PALETTE_PAGES)
 
-    def _gamepad(self):
+    def _gamepad(self, dispatch: bool = True):
+        if not self.settings.gamepad:
+            return None
         try:
             from panda3d.core import InputDevice
 
@@ -1066,8 +1323,9 @@ void main() {
                 held.add(action)
         edges = held - self.pad_prev
         self.pad_prev = held
-        for action in edges:
-            self._do_action(action)
+        if dispatch:
+            for action in edges:
+                self._do_action(action)
         return {
             "strafe": lx,
             "forward": ly,
@@ -1076,6 +1334,7 @@ void main() {
             "break_axis": max(0.0, axis("right_trigger")),
             "place_axis": max(0.0, axis("left_trigger")),
             "held": held,
+            "edges": edges,
         }
 
     def _lockstep_terminal(self) -> None:
@@ -1315,7 +1574,10 @@ void main() {
         assert self.world is not None and self.flyer is not None
         folder = Path(self.args.screenshot_dir)
         folder.mkdir(parents=True, exist_ok=True)
-        # Give the first frames time to upload meshes.
+        if self.frame == 1:
+            self._hide_menu()
+            self.menu.screen = "play"
+            self.menu.stack = []
         if self.frame == 3:
             self._pose_wide()
         elif self.frame == 5:
@@ -1355,12 +1617,27 @@ void main() {
             self._flush_meshes()
             self._warm_view(self.flyer.pos, limit=40)
             self._grab(folder / "cpu-board.png")
+        elif self.frame == 28:
+            self.menu.screen = "title"
+            self.menu.stack = ["title"]
+            self.menu.index = 0
+            self._show_menu()
+        elif self.frame == 30:
+            self._write_menu_shot(folder / "title.png")
+            self.menu.screen = "settings"
+            self.menu.stack = ["title", "settings"]
+            self.menu.index = 0
+            self._show_menu()
+        elif self.frame == 32:
+            self._write_menu_shot(folder / "settings.png")
             print(f"wrote screenshots in {folder}")
             self.application.quit()
         self._aim_camera()
         self._sky()
         self._push_light()
         self._hud()
+        if self.frame >= 28 and self.menu.screen in ("title", "settings"):
+            self._refresh_menu()
 
     def _pose_wide(self) -> None:
         assert self.world is not None and self.flyer is not None
@@ -1501,6 +1778,7 @@ void main() {
     def _grab(self, path: Path) -> None:
         from panda3d.core import Filename
 
+        self.application.base.graphicsEngine.renderFrame()
         self.application.base.graphicsEngine.renderFrame()
         self.application.base.win.saveScreenshot(Filename.fromOsSpecific(str(path.resolve())))
         print("screenshot", path)

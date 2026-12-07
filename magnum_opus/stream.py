@@ -166,6 +166,13 @@ class ChunkStreamer:
         self._stop = False
         self._cache_lock = threading.Lock()
         self.cache_dir = None if cache_dir is None else Path(cache_dir)
+        # Defaults match config.py. The settings screen replaces them together.
+        self.full_load = FULL_LOAD_RADIUS
+        self.full_unload = FULL_UNLOAD_RADIUS
+        self.lod_load = LOD_LOAD_RADIUS
+        self.lod_unload = LOD_UNLOAD_RADIUS
+        self.view_radius = VIEW_RADIUS
+        self.unload_radius = UNLOAD_RADIUS
         self._threads: list[threading.Thread] = []
         if background:
             count = workers if workers > 0 else 1
@@ -288,12 +295,24 @@ class ChunkStreamer:
                 self.cache[key] = mesh
                 self.dirty.discard(key)
 
-    def desired(self, xyz: tuple[float, float, float], radius: float = VIEW_RADIUS) -> list[tuple]:
+    def apply_radii(self, radii: dict) -> None:
+        self.lod_load = float(radii["lod_load"])
+        self.lod_unload = float(radii["lod_unload"])
+        self.full_load = float(radii["full_load"])
+        self.full_unload = float(radii["full_unload"])
+        self.view_radius = float(radii["view"])
+        self.unload_radius = float(radii["unload"])
+
+    def desired(self, xyz: tuple[float, float, float], radius: float | None = None) -> list[tuple]:
+        if radius is None:
+            radius = self.view_radius
         return chunks_near(self.world, xyz, radius)
 
-    def too_far(self, xyz: tuple[float, float, float], key: tuple, radius: float = UNLOAD_RADIUS) -> bool:
+    def too_far(self, xyz: tuple[float, float, float], key: tuple, radius: float | None = None) -> bool:
         if key and key[0] == "lod":
             return self.should_unload(xyz, key)
+        if radius is None:
+            radius = self.unload_radius
         center = chunk_center(self.world, key)
         return length(sub(center, xyz)) > radius
 
@@ -301,8 +320,8 @@ class ChunkStreamer:
         center = chunk_center(self.world, key)
         dist = length(sub(center, xyz))
         if key and key[0] == "lod":
-            return dist > LOD_UNLOAD_RADIUS
-        return dist > FULL_UNLOAD_RADIUS
+            return dist > self.lod_unload
+        return dist > self.full_unload
 
     def plan(
         self,
@@ -318,7 +337,7 @@ class ChunkStreamer:
         full: list[tuple[float, tuple]] = []
         far: list[tuple[float, tuple]] = []
         seen_columns: set[tuple] = set()
-        reach = LOD_LOAD_RADIUS
+        reach = self.lod_load
         if self.world.mode == "globe":
             surface = self.world.inner_radius + (self.world.sea_level + 1) * self.world.block_size
             height = length(xyz) - surface
@@ -326,7 +345,7 @@ class ChunkStreamer:
                 # The geometric horizon moves out as you climb. Cap it so a
                 # frame does not try to summarise a hemisphere.
                 horizon = math.sqrt(max(0.0, 2.0 * surface * height + height * height))
-                reach = min(600.0, max(LOD_LOAD_RADIUS, horizon * 1.05))
+                reach = min(600.0, max(self.lod_load, horizon * 1.05))
         for key in chunks_near(self.world, xyz, reach):
             center = chunk_center(self.world, key)
             dist = length(sub(center, xyz))
@@ -335,17 +354,17 @@ class ChunkStreamer:
             if beyond_horizon(self.world, xyz, center):
                 continue
             score = priority_score(dist, xyz, center, forward, velocity)
-            if dist < FULL_LOAD_RADIUS:
+            if dist < self.full_load:
                 full.append((score, key))
             face, cu, cv, _cd = key
             column = (face, cu, cv)
             if column in seen_columns:
                 continue
             seen_columns.add(column)
-            if dist < FULL_LOAD_RADIUS:
+            if dist < self.full_load:
                 # The near ring is full resolution. A summary would z-fight it.
                 continue
-            level = lod_level_for(dist, FULL_LOAD_RADIUS)
+            level = lod_level_for(dist, self.full_load)
             cs = self.world.chunk_size
             if level > cs:
                 level = cs
