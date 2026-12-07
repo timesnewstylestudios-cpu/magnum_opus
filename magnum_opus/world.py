@@ -197,11 +197,13 @@ class World:
                 self.aux[pos] = aux
             else:
                 self.aux.pop(pos, None)
-            kept = (M.RESISTOR, M.TERMINAL, M.FURNACE, M.WORKBENCH, M.CHIP, M.CAPACITOR)
+            kept = (M.RESISTOR, M.TERMINAL, M.FURNACE, M.WORKBENCH, M.CHIP, M.CAPACITOR, M.WHEAT)
             if mat == M.RESISTOR and pos not in self.device_data:
                 self.device_data[pos] = {"ohms": 1000.0}
             elif mat == M.CAPACITOR and pos not in self.device_data:
                 self.device_data[pos] = {"farad": DEFAULT_CAP_FARAD, "volts": 0.0, "charging": 1}
+            elif mat == M.WHEAT and pos not in self.device_data:
+                self.device_data[pos] = {"growth_j": 0.0}
             elif mat == M.TERMINAL and "source" not in self.device_data.get(pos, {}):
                 self.device_data[pos] = {"source": COUNTER_TO_LAMPS, "port_base": 0, "cursor": 0}
             elif mat == M.FURNACE and pos not in self.device_data:

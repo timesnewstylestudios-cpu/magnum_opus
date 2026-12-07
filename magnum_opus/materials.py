@@ -94,6 +94,7 @@ STONE_PICK = 48
 COPPER_PICK = 49
 IRON_PICK = 50
 CAPACITOR = 51
+WHEAT = 52
 
 MATERIALS: dict[int, Material] = {}
 
@@ -421,6 +422,16 @@ _add(_m(
         "between 1 V and 4 V on a 5 V rail and clocks whatever wire it touches."
     ),
 ))
+_add(_m(
+    id=WHEAT, key="wheat", name="Wheat", category="organic", formula="starch",
+    density_kg_m3=800, resistivity_ohm_m=1e6, melting_point_k=None, hardness_mohs=0.5,
+    solid=True, opaque=True, replaceable=False, circuit="", rgb=(196, 168, 64),
+    blurb=(
+        "A few leaves in the block, 0.05 m², not a cubic metre of grain. "
+        "In full sun, on dirt, with water on a face, it stores about 1 W. "
+        "Ripe is 20 g, 304.6 kJ. E eats it. Nothing makes you eat."
+    ),
+))
 
 
 BY_KEY = {mat.key: mat for mat in MATERIALS.values()}
@@ -434,7 +445,7 @@ PALETTE_PAGES: list[list[int]] = [
     [ALUMINUM, SILICON, GLASS, WIRE, JUNCTION, POWER, SWITCH, LAMP, CLOCK],
     [GATE_NAND, GATE_AND, GATE_OR, GATE_NOT, GATE_XOR, TERMINAL, BATTERY, RESISTOR, NMOS],
     [PMOS, PROBE, FURNACE, WORKBENCH, CHIP, PHOSPHORUS, BORON, N_SILICON, P_SILICON],
-    [WOOD_PICK, STONE_PICK, COPPER_PICK, IRON_PICK, CAPACITOR],
+    [WOOD_PICK, STONE_PICK, COPPER_PICK, IRON_PICK, CAPACITOR, WHEAT],
 ]
 
 

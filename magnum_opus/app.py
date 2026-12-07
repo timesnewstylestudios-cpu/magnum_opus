@@ -41,6 +41,7 @@ from magnum_opus.materials import (
     RESISTOR,
     SWITCH,
     TERMINAL,
+    WHEAT,
     WORKBENCH,
     get_material,
 )
@@ -681,6 +682,7 @@ void main() {
         if self.world.survival and self.body is not None:
             self.body.tick(dt, self._air_c())
         self._run_terminal()
+        self._tick_plants(dt)
         self._flush_meshes()
         self._stream(dt)
         self._sky()
@@ -770,6 +772,33 @@ void main() {
                 self.lamp_cache[pos] = lit
                 self.world.dirty_chunks.add(self.world.chunk_key(pos))
 
+    def _tick_plants(self, dt: float) -> None:
+        """Plants follow the sun clock. The body stays on wall-clock dt."""
+        if self.world is None or not self.world.survival:
+            return
+        from magnum_opus.growth import light_fraction, tick_plant
+
+        step = dt * self.world.time_scale
+        if step <= 0.0:
+            return
+        up = self.world.up_at(self.flyer.pos) if self.flyer is not None else (0.0, 1.0, 0.0)
+        light = light_fraction(up, sun_direction(self.world.time_s))
+        for pos, mat in list(self.world.edits.items()):
+            if mat == WHEAT:
+                tick_plant(self.world, pos, step, light)
+
+    def _eat_wheat(self, pos: tuple) -> None:
+        from magnum_opus.growth import HARVEST_J, eat, stored_j
+
+        if self.body is None or self.world is None:
+            return
+        got = eat(self.world, pos, self.body)
+        if got <= 0.0:
+            have = stored_j(self.world, pos)
+            self._say(f"Wheat {have:.0f} / {HARVEST_J:.0f} J. It is not ripe.")
+            return
+        self._say(f"Ate {got / 1000.0:.1f} kJ. Store {self.body.energy_j / 1.0e6:.2f} MJ.")
+
     def _clock_cpu(self) -> None:
         """Each rising edge of an RC clock wired to the open terminal steps it.
 
@@ -849,6 +878,9 @@ void main() {
     def _open_context(self) -> None:
         assert self.world is not None
         hit = self._ray()
+        if hit is not None and self.world.get(hit[0]) == WHEAT:
+            self._eat_wheat(hit[0])
+            return
         if hit is not None and self.world.get(hit[0]) == WORKBENCH:
             if self.workbench_pos == hit[0]:
                 self.workbench_pos = None
@@ -1694,6 +1726,12 @@ void main() {
             self._flush_meshes()
             self._warm_view(self.flyer.pos, limit=40)
             self._grab(folder / "rc-clock.png")
+        elif self.frame == 36:
+            self._pose_wheat()
+        elif self.frame == 39:
+            self._flush_meshes()
+            self._warm_view(self.flyer.pos, limit=40)
+            self._grab(folder / "wheat.png")
             print(f"wrote screenshots in {folder}")
             self.application.quit()
         self._aim_camera()
@@ -1733,6 +1771,34 @@ void main() {
         self.flyer.pitch = -0.28
         self.flyer.flying = True
         self.shot_caption = "Distance LOD. Coarser rings run out to the limb; full blocks load as you arrive."
+
+    def _pose_wheat(self) -> None:
+        assert self.world is not None and self.flyer is not None
+        from magnum_opus.growth import HARVEST_J
+        from magnum_opus.materials import DIRT, WATER
+
+        eye, _heading = self.world.spawn_pose()
+        up = normalize(eye) if self.world.mode == "globe" else (0.0, 1.0, 0.0)
+        hit = self.world.raycast(add(eye, mul(up, 0.3)), mul(up, -1.0), max_dist=8.0, step_m=0.05)
+        if hit is None:
+            self.shot_caption = "Wheat (no ground)."
+            return
+        soil = hit[0]
+        air = self.world.step(soil, 4)
+        side = self.world.step(air, 0) if air is not None else None
+        if air is None or side is None:
+            self.shot_caption = "Wheat ran off the shell."
+            return
+        self.world.set_block(soil, DIRT)
+        self.world.set_block(air, WHEAT)
+        self.world.set_block(side, WATER)
+        self.world.device_data[air] = {"growth_j": HARVEST_J}
+        center = self.world.cell_center(air)
+        self.flyer.pos = add(center, mul(up, 2.4))
+        self.flyer.heading = normalize(sub(self.world.cell_center(side), center))
+        self.flyer.pitch = -0.8
+        self.flyer.flying = True
+        self.shot_caption = "Ripe wheat, 20 g, 304.6 kJ. Dirt under it, water on a face."
 
     def _pose_rc_clock(self) -> None:
         assert self.world is not None and self.flyer is not None
