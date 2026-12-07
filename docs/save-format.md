@@ -58,3 +58,11 @@ the generator and has no device state is omitted, which is why saves stay small.
 and applies the edits. F9 in game loads `saves/world.mop`. F5 writes that file.
 A save from a globe will not load into a flat world, and a different seed or
 face size is rejected rather than silently mis-aligned.
+
+## Circuit file
+
+`CIR1` plus zlib JSON is one circuit, not a world. Cells are offsets from
+the stamp origin (`u` along +U, `v` along +V, `d` radially out). Only edits
+are stored. `export_circuit` / `import_circuit` in `share.py` write and
+stamp that file. There is still no socket. The bytes are what a later
+edit ledger would carry.
